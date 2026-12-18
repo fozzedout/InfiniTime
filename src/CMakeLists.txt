@@ -570,6 +570,7 @@ list(APPEND RECOVERY_SOURCE_FILES
 
         components/motor/MotorController.cpp
         components/fs/FS.cpp
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:components/persistence/PersistStore.cpp>
         buttonhandler/ButtonHandler.cpp
         touchhandler/TouchHandler.cpp
 

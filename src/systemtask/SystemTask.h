@@ -180,6 +180,10 @@ namespace Pinetime {
       bool pressMayArm = false;                  // current press began settled; SystemTask-only state
       Controllers::PersistStore persistStore;
       bool persistRestoreDone = false;
+      bool persistProvisional = false;      // saved records applied before the clock was set
+      uint32_t persistProvisionalDay = 0;
+      uint32_t persistProvisionalSteps = 0;
+      uint32_t persistProvisionalTrip = 0;
       bool persistFirmwareUpdate = false;
       bool persistFileTransfer = false;
       void PersistCommit(TickType_t now);

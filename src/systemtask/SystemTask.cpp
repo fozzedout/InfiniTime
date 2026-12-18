@@ -460,6 +460,12 @@ void SystemTask::Work() {
           }
           break;
         case Messages::OnNewDay:
+#ifdef INFINITIME_SON_BUILD
+          if (!dateTimeController.IsTimeSet()) {
+            // The unset boot clock starts at 00:00, which fires a spurious new day; it would wipe the provisional restore.
+            break;
+          }
+#endif
           motionSensor.ResetStepCounter();
           motionController.AdvanceDay();
           break;
@@ -559,21 +565,55 @@ void SystemTask::Work() {
       monitor.Process();
       NoInit_BackUpTime = dateTimeController.CurrentDateTime();
 #ifdef INFINITIME_SON_BUILD
-      if (!persistRestoreDone && dateTimeController.IsTimeSet()) {
-        uint32_t savedDayKey = 0;
-        if (persistStore.GetU32(Controllers::PersistStore::RecordId::DayKey, savedDayKey) &&
-            savedDayKey == TodayKey()) {
-          uint32_t savedSteps = 0;
-          uint32_t savedTripSteps = 0;
-          uint32_t savedActiveMinutes = 0;
-          persistStore.GetU32(Controllers::PersistStore::RecordId::Steps, savedSteps);
-          persistStore.GetU32(Controllers::PersistStore::RecordId::TripSteps, savedTripSteps);
-          persistStore.GetU32(Controllers::PersistStore::RecordId::ActiveMinutes, savedActiveMinutes);
-          motionController.Restore(savedDayKey, savedSteps, savedTripSteps, savedActiveMinutes);
+      if (!persistRestoreDone) {
+        if (!dateTimeController.IsTimeSet()) {
+          // Cold boot, clock not set yet: show the saved records now, assuming the saved day is today.
+          // Nothing is written until the clock is set (persistRestoreDone stays false).
+          if (!persistProvisional) {
+            persistProvisional = true; // one attempt only
+            uint32_t savedDayKey = 0;
+            if (persistStore.GetU32(Controllers::PersistStore::RecordId::DayKey, savedDayKey)) {
+              uint32_t savedSteps = 0;
+              uint32_t savedTripSteps = 0;
+              uint32_t savedActiveMinutes = 0;
+              persistStore.GetU32(Controllers::PersistStore::RecordId::Steps, savedSteps);
+              persistStore.GetU32(Controllers::PersistStore::RecordId::TripSteps, savedTripSteps);
+              persistStore.GetU32(Controllers::PersistStore::RecordId::ActiveMinutes, savedActiveMinutes);
+              motionController.Restore(savedDayKey, savedSteps, savedTripSteps, savedActiveMinutes);
+              persistProvisionalDay = savedDayKey;
+              persistProvisionalSteps = savedSteps;
+              persistProvisionalTrip = savedTripSteps;
+            } else {
+              persistProvisionalDay = 0;
+              persistProvisionalSteps = 0;
+              persistProvisionalTrip = 0;
+            }
+          }
+        } else if (persistProvisional) {
+          // Clock now set (BLE/manual): keep the provisional restore if it was today, else undo it.
+          if (persistProvisionalDay == 0 || persistProvisionalDay != TodayKey()) {
+            if (persistProvisionalDay != 0) {
+              motionController.UndoRestore(persistProvisionalSteps, persistProvisionalTrip);
+            }
+            persistStore.Clear();
+          }
+          persistRestoreDone = true;
         } else {
-          persistStore.Clear();
+          uint32_t savedDayKey = 0;
+          if (persistStore.GetU32(Controllers::PersistStore::RecordId::DayKey, savedDayKey) &&
+              savedDayKey == TodayKey()) {
+            uint32_t savedSteps = 0;
+            uint32_t savedTripSteps = 0;
+            uint32_t savedActiveMinutes = 0;
+            persistStore.GetU32(Controllers::PersistStore::RecordId::Steps, savedSteps);
+            persistStore.GetU32(Controllers::PersistStore::RecordId::TripSteps, savedTripSteps);
+            persistStore.GetU32(Controllers::PersistStore::RecordId::ActiveMinutes, savedActiveMinutes);
+            motionController.Restore(savedDayKey, savedSteps, savedTripSteps, savedActiveMinutes);
+          } else {
+            persistStore.Clear();
+          }
+          persistRestoreDone = true;
         }
-        persistRestoreDone = true;
       }
       if (persistRestoreDone) {
         persistStore.SetU32(Controllers::PersistStore::RecordId::DayKey, TodayKey());
@@ -691,9 +731,10 @@ void SystemTask::UpdateMotion() {
 
   motionController.Update(motionValues.x, motionValues.y, motionValues.z, motionValues.steps);
 #ifdef INFINITIME_SON_BUILD
-  {
+  if (dateTimeController.IsTimeSet()) {
     // Sport face's active-minute tracker: runs whenever motion is updated, independent
-    // of which screen (if any) is open.
+    // of which screen (if any) is open. It waits for a real clock because it keys on the
+    // date, and the compile-time boot clock would reset the restored active minutes.
     const uint32_t dayKey = TodayKey();
     const uint16_t minuteOfDay = static_cast<uint16_t>(dateTimeController.Hours() * 60u + dateTimeController.Minutes());
     motionController.UpdateActivity(dayKey, minuteOfDay, motionController.NbSteps());

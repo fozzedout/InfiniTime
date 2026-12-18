@@ -1,5 +1,7 @@
 #include "components/motion/MotionController.h"
 
+#include <algorithm>
+
 #include <task.h>
 
 #include "utility/Math.h"
@@ -198,11 +200,12 @@ void MotionController::UpdateActivity(uint32_t dayKey, uint16_t minuteOfDay, uin
   activityStartSteps = steps;
 }
 
-// Restore is deferred until the clock is valid (see SystemTask), so steps counted since boot are
-// already in the sensor counter and in the live step/trip/activity state. Merge instead of
-// overwriting: the saved step count joins the baseline (NbSteps = sensorSteps + baseline) and
-// today's cached count, while activityStartSteps moves by the same saved count so the current
-// minute's step delta ignores the restored steps and only sees motion since boot.
+// Restore may happen provisionally right after boot before the clock is set, or once the clock is
+// valid (see SystemTask), so steps counted since boot are already in the sensor counter and in the
+// live step/trip/activity state. Merge instead of overwriting: the saved step count joins the
+// baseline (NbSteps = sensorSteps + baseline) and today's cached count, while activityStartSteps
+// moves by the same saved count so the current minute's step delta ignores the restored steps and
+// only sees motion since boot.
 void MotionController::Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSteps, uint32_t activeMinutes) {
   stepsBaseline += steps;
   SetSteps(Days::Today, NbSteps(Days::Today) + steps);
@@ -213,6 +216,21 @@ void MotionController::Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSte
   } else {
     activityDayKey = dayKey;
     this->activeMinutes = activeMinutes;
+  }
+  if (service != nullptr) {
+    service->OnNewStepCountValue(NbSteps(Days::Today));
+  }
+}
+
+void MotionController::UndoRestore(uint32_t steps, uint32_t tripSteps) {
+  // Active minutes are not touched: UpdateActivity resets them itself when the day key changes.
+  stepsBaseline -= std::min<uint32_t>(steps, stepsBaseline);
+  const uint32_t today = NbSteps(Days::Today);
+  SetSteps(Days::Today, today - std::min<uint32_t>(steps, today));
+  currentTripSteps -= std::min<uint32_t>(tripSteps, currentTripSteps);
+  activityStartSteps -= std::min<uint32_t>(steps, activityStartSteps);
+  if (service != nullptr) {
+    service->OnNewStepCountValue(NbSteps(Days::Today));
   }
 }
 #endif

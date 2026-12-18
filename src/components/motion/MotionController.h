@@ -40,6 +40,7 @@ namespace Pinetime {
       }
       void UpdateActivity(uint32_t dayKey, uint16_t minuteOfDay, uint32_t steps);
       void Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSteps, uint32_t activeMinutes);
+      void UndoRestore(uint32_t steps, uint32_t tripSteps);
 #endif
 
       int16_t X() const {
