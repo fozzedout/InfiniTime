@@ -113,6 +113,8 @@ void MotionService::OnNewMotionValues(int16_t x, int16_t y, int16_t z) {
 void MotionService::SubscribeNotification(uint16_t attributeHandle) {
   if (attributeHandle == stepCountHandle) {
     stepCountNotificationEnabled = true;
+    // Push the current total so the phone gets it as soon as notifications are enabled
+    OnNewStepCountValue(motionController.NbSteps());
   } else if (attributeHandle == motionValuesHandle) {
     motionValuesNotificationEnabled = true;
   }
