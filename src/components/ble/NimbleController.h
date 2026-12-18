@@ -85,7 +85,11 @@ namespace Pinetime {
       void PersistBond(struct ble_gap_conn_desc& desc);
       void RestoreBond();
 
+#ifdef INFINITIME_DEVICE_NAME
+      static constexpr const char* deviceName = INFINITIME_DEVICE_NAME;
+#else
       static constexpr const char* deviceName = "InfiniTime";
+#endif
       Pinetime::System::SystemTask& systemTask;
       Ble& bleController;
       DateTime& dateTimeController;

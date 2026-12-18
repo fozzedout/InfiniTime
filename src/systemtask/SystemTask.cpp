@@ -5,6 +5,9 @@
 #include "BootloaderVersion.h"
 #include "components/battery/BatteryController.h"
 #include "components/ble/BleController.h"
+#if defined(INFINITIME_DAD_BUILD) || defined(INFINITIME_SON_BUILD)
+#include "components/heartrate/HeartRateController.h"
+#endif
 #include "displayapp/TouchEvents.h"
 #include "drivers/Cst816s.h"
 #include "drivers/St7789.h"
@@ -17,9 +20,26 @@
 #include "main.h"
 #include "BootErrors.h"
 
+#ifdef INFINITIME_POWER_LOG
+#include "Version.h"
+#include "components/datetime/DateTimeController.h"
+#endif
+
 #include <memory>
 
 using namespace Pinetime::System;
+
+#ifdef INFINITIME_POWER_LOG
+using Pinetime::Controllers::PowerLogContext;
+using Pinetime::Controllers::PowerLogInstance;
+using Pinetime::Controllers::WakeCause;
+
+namespace {
+  inline uint32_t TicksToMs(TickType_t ticks) {
+    return static_cast<uint32_t>((static_cast<uint64_t>(ticks) * 1000u) / configTICK_RATE_HZ);
+  }
+}
+#endif
 
 namespace {
   inline bool in_isr() {
@@ -138,6 +158,18 @@ void SystemTask::Work() {
   motionSensor.Init();
   motionController.Init(motionSensor.DeviceType());
   settingsController.Init();
+#ifdef INFINITIME_POWER_LOG
+  {
+    // Boot row of the battery-drain log. The reset reason tells a watchdog/brown-out death from a
+    // plain power-off; every counter starts again from zero in the next row.
+    PowerLogContext context;
+    PowerLogFillContext(context, 0);
+    PowerLogInstance().Boot(fs,
+                            context,
+                            Pinetime::Drivers::ResetReasonToString(watchdog.GetResetReason()),
+                            Pinetime::Version::GitCommitHash());
+  }
+#endif
 
   displayApp.Register(this);
   displayApp.Register(&nimbleController.weather());
@@ -148,6 +180,14 @@ void SystemTask::Work() {
   heartRateSensor.Init();
   heartRateSensor.Disable();
   heartRateApp.Start();
+#if defined(INFINITIME_DAD_BUILD) || defined(INFINITIME_SON_BUILD)
+  // The face shows a heart rate straight after boot instead of waiting for the HR app.
+  heartRateController.Enable();
+#endif
+#ifdef INFINITIME_SON_BUILD
+  // The screen counts as freshly on from boot: nothing can have settled yet at this point.
+  awakeSince = xTaskGetTickCount();
+#endif
 
   buttonHandler.Init(this);
 
@@ -209,8 +249,14 @@ void SystemTask::Work() {
           wakeLocksHeld--;
           break;
         case Messages::DisableSleeping:
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().SetPendingWakeCause(WakeCause::WakeLock);
+#endif
           GoToRunning();
           wakeLocksHeld++;
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().LocksHeld(wakeLocksHeld);
+#endif
           break;
         case Messages::GoToRunning:
           GoToRunning();
@@ -226,12 +272,18 @@ void SystemTask::Work() {
         case Messages::OnNewNotification:
           if (settingsController.GetNotificationStatus() == Pinetime::Controllers::Settings::Notification::On) {
             if (IsSleeping()) {
+#ifdef INFINITIME_POWER_LOG
+              PowerLogInstance().SetPendingWakeCause(WakeCause::Notification);
+#endif
               GoToRunning();
             }
             displayApp.PushMessage(Pinetime::Applications::Display::Messages::NewNotification);
           }
           break;
         case Messages::SetOffAlarm:
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().SetPendingWakeCause(WakeCause::Alarm);
+#endif
           GoToRunning();
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::AlarmTriggered);
           break;
@@ -241,11 +293,21 @@ void SystemTask::Work() {
           bleDiscoveryTimer = 5;
           break;
         case Messages::BleFirmwareUpdateStarted:
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().SetPendingWakeCause(WakeCause::Ble);
+          powerLogFirmwareUpdate = true;
+#endif
           GoToRunning();
           wakeLocksHeld++;
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().LocksHeld(wakeLocksHeld);
+#endif
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::BleFirmwareUpdateStarted);
           break;
         case Messages::BleFirmwareUpdateFinished:
+#ifdef INFINITIME_POWER_LOG
+          powerLogFirmwareUpdate = false;
+#endif
           if (bleController.State() == Pinetime::Controllers::Ble::FirmwareUpdateStates::Validated) {
             NVIC_SystemReset();
           }
@@ -253,16 +315,29 @@ void SystemTask::Work() {
           break;
         case Messages::StartFileTransfer:
           NRF_LOG_INFO("[systemtask] FS Started");
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().SetPendingWakeCause(WakeCause::Ble);
+          powerLogFileTransfer = true;
+#endif
           GoToRunning();
           wakeLocksHeld++;
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().LocksHeld(wakeLocksHeld);
+#endif
           // TODO add intent of fs access icon or something
           break;
         case Messages::StopFileTransfer:
+#ifdef INFINITIME_POWER_LOG
+          powerLogFileTransfer = false;
+#endif
           NRF_LOG_INFO("[systemtask] FS Stopped");
           wakeLocksHeld--;
           // TODO add intent of fs access icon or something
           break;
         case Messages::OnTouchEvent:
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().touchIrqs = PowerLogInstance().touchIrqs + 1;
+#endif
           // Finish immediately if no new events
           if (!touchHandler.ProcessTouchInfo(touchPanel.GetTouchInfo())) {
             break;
@@ -278,19 +353,47 @@ void SystemTask::Work() {
                   settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::DoubleTap)) ||
                  (gesture == Pinetime::Applications::TouchEvents::Tap &&
                   settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::SingleTap)))) {
+#ifdef INFINITIME_POWER_LOG
+              PowerLogInstance().SetPendingWakeCause(WakeCause::Touch);
+#endif
               GoToRunning();
             }
           }
           break;
         case Messages::HandleButtonEvent: {
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().buttonEvents = PowerLogInstance().buttonEvents + 1;
+#endif
           Controllers::ButtonActions action = Controllers::ButtonActions::None;
+#ifdef INFINITIME_SON_BUILD
+          // Take the stamp of the edge that produced this event. Read pending before the tick: the
+          // ISR only writes the tick while nothing is pending, so a true flag pins the tick. An edge
+          // that lands between the read and the clear loses its stamp, and the next press is then
+          // refused (never wrongly armed).
+          const bool edgeStamped = buttonEdgePending;
+          const TickType_t pressBegan = buttonEdgeTick;
+          buttonEdgePending = false;
+#endif
           if (nrf_gpio_pin_read(Pinetime::PinMap::Button) == 0) {
             action = buttonHandler.HandleEvent(Controllers::ButtonHandler::Events::Release);
+#ifdef INFINITIME_SON_BUILD
+            pressMayArm = false;
+#endif
           } else {
             action = buttonHandler.HandleEvent(Controllers::ButtonHandler::Events::Press);
+#ifdef INFINITIME_SON_BUILD
+            // Eligibility is decided from the tick the press physically began (the edge stamp),
+            // not from when this debounced press is processed. A press that began before
+            // awakeSince (e.g. the press that woke the watch) gives a negative difference.
+            pressMayArm = edgeStamped && !IsSleeping() &&
+                          static_cast<int32_t>(pressBegan - awakeSince) >= static_cast<int32_t>(pdMS_TO_TICKS(2000));
+#endif
             // This is for faster wakeup, sacrificing special longpress and doubleclick handling while sleeping
             if (IsSleeping()) {
               fastWakeUpDone = true;
+#ifdef INFINITIME_POWER_LOG
+              PowerLogInstance().SetPendingWakeCause(WakeCause::Button);
+#endif
               GoToRunning();
               break;
             }
@@ -340,6 +443,9 @@ void SystemTask::Work() {
           using Pinetime::Controllers::AlarmController;
           if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
               settingsController.GetChimeOption() == Controllers::Settings::ChimesOption::Hours && !alarmController.IsAlerting()) {
+#ifdef INFINITIME_POWER_LOG
+            PowerLogInstance().SetPendingWakeCause(WakeCause::Chime);
+#endif
             GoToRunning();
             displayApp.PushMessage(Pinetime::Applications::Display::Messages::Chime);
           }
@@ -348,12 +454,18 @@ void SystemTask::Work() {
           using Pinetime::Controllers::AlarmController;
           if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
               settingsController.GetChimeOption() == Controllers::Settings::ChimesOption::HalfHours && !alarmController.IsAlerting()) {
+#ifdef INFINITIME_POWER_LOG
+            PowerLogInstance().SetPendingWakeCause(WakeCause::Chime);
+#endif
             GoToRunning();
             displayApp.PushMessage(Pinetime::Applications::Display::Messages::Chime);
           }
           break;
         case Messages::OnChargingEvent:
           batteryController.ReadPowerState();
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().SetPendingWakeCause(WakeCause::Charging);
+#endif
           GoToRunning();
           break;
         case Messages::MeasureBatteryTimerExpired:
@@ -363,6 +475,9 @@ void SystemTask::Work() {
           nimbleController.NotifyBatteryLevel(batteryController.PercentRemaining());
           break;
         case Messages::OnPairing:
+#ifdef INFINITIME_POWER_LOG
+          PowerLogInstance().SetPendingWakeCause(WakeCause::Ble);
+#endif
           GoToRunning();
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::ShowPairingKey);
           break;
@@ -379,6 +494,33 @@ void SystemTask::Work() {
     }
     elapsed = xTaskGetTickCount() - lastStateUpdate;
     if (elapsed >= stateUpdatePeriod) {
+#ifdef INFINITIME_POWER_LOG
+      {
+        // Attribute the elapsed ticks to the state we were in, and decide whether a log row is due.
+        // Writing itself is deferred to a state where touching the flash is safe.
+        auto& powerLog = PowerLogInstance();
+        const uint32_t elapsedMs = TicksToMs(elapsed);
+        powerLog.AddStateTime(static_cast<uint8_t>(state), elapsedMs);
+        if (bleController.IsConnected()) {
+          powerLog.msBleConnected = powerLog.msBleConnected + elapsedMs;
+        }
+        powerLogPendingMs += elapsedMs;
+
+        constexpr uint32_t recordPeriodMs = Pinetime::Controllers::PowerLog::RecordPeriodMinutes * 60u * 1000u;
+        if (powerLogPendingMs >= recordPeriodMs) {
+          const uint32_t deferredS = (powerLogPendingMs - recordPeriodMs) / 1000u;
+          const bool flashBusy = powerLogFileTransfer || powerLogFirmwareUpdate;
+          const bool flashAsleep = state == SystemTaskState::Sleeping;
+          // Sleeping and AODSleeping are safe to write in (AOD keeps SPI awake, Sleeping wakes it for
+          // the write). Running/GoingToSleep wait, but a row more than an hour late is written anyway.
+          if (!flashBusy &&
+              (flashAsleep || state == SystemTaskState::AODSleeping || deferredS > 60u * 60u)) {
+            PowerLogWrite(flashAsleep, deferredS);
+            powerLogPendingMs = 0;
+          }
+        }
+      }
+#endif
       UpdateMotion();
       if (isBleDiscoveryTimerRunning) {
         if (bleDiscoveryTimer == 0) {
@@ -403,8 +545,20 @@ void SystemTask::Work() {
 
 void SystemTask::GoToRunning() {
   if (state == SystemTaskState::Running) {
+#ifdef INFINITIME_POWER_LOG
+    // No transition happened, so the cause must not be attributed to some later wake.
+    PowerLogInstance().ClearPendingWakeCause();
+#endif
     return;
   }
+#ifdef INFINITIME_POWER_LOG
+  // Counted here so only real sleep->running transitions appear in the log.
+  PowerLogInstance().CountWake();
+#endif
+#ifdef INFINITIME_SON_BUILD
+  awakeSince = xTaskGetTickCount();
+  pressMayArm = false;
+#endif
   if (state == SystemTaskState::Sleeping || state == SystemTaskState::AODSleeping) {
     // SPI only switched off when entering Sleeping, not AOD or GoingToSleep
     if (state == SystemTaskState::Sleeping) {
@@ -435,6 +589,10 @@ void SystemTask::GoToSleep() {
   if (IsSleepDisabled()) {
     return;
   }
+#ifdef INFINITIME_SON_BUILD
+  // A press held across the sleep transition must not stay armed.
+  pressMayArm = false;
+#endif
   NRF_LOG_INFO("[systemtask] Going to sleep");
   if (settingsController.GetAlwaysOnDisplay()) {
     displayApp.PushMessage(Pinetime::Applications::Display::Messages::GoToAOD);
@@ -453,12 +611,25 @@ void SystemTask::UpdateMotion() {
   auto motionValues = motionSensor.Process();
 
   motionController.Update(motionValues.x, motionValues.y, motionValues.z, motionValues.steps);
+#ifdef INFINITIME_SON_BUILD
+  {
+    // Sport face's active-minute tracker: runs whenever motion is updated, independent
+    // of which screen (if any) is open.
+    const uint32_t dayKey = static_cast<uint32_t>(dateTimeController.Year()) * 372u +
+                            static_cast<uint32_t>(dateTimeController.DayOfYear());
+    const uint16_t minuteOfDay = static_cast<uint16_t>(dateTimeController.Hours() * 60u + dateTimeController.Minutes());
+    motionController.UpdateActivity(dayKey, minuteOfDay, motionController.NbSteps());
+  }
+#endif
 
   if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep) {
     if ((settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::RaiseWrist) &&
          motionController.ShouldRaiseWake()) ||
         (settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::Shake) &&
          motionController.CurrentShakeSpeed() > settingsController.GetShakeThreshold())) {
+#ifdef INFINITIME_POWER_LOG
+      PowerLogInstance().SetPendingWakeCause(WakeCause::Motion);
+#endif
       GoToRunning();
     } else if (settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::LowerWrist) &&
                state == SystemTaskState::Running && motionController.ShouldLowerSleep()) {
@@ -490,7 +661,13 @@ void SystemTask::HandleButtonAction(Controllers::ButtonActions action) {
       displayApp.PushMessage(Applications::Display::Messages::ButtonLongPressed);
       break;
     case Actions::LongerPress:
+#ifdef INFINITIME_SON_BUILD
+      displayApp.PushMessage(pressMayArm ? Applications::Display::Messages::ButtonLongerPressedMayArmPrime
+                                         : Applications::Display::Messages::ButtonLongerPressed);
+      pressMayArm = false;
+#else
       displayApp.PushMessage(Applications::Display::Messages::ButtonLongerPressed);
+#endif
       break;
     default:
       return;
@@ -508,3 +685,49 @@ void SystemTask::PushMessage(System::Messages msg) {
     xQueueSend(systemTasksMsgQueue, &msg, portMAX_DELAY);
   }
 }
+
+#ifdef INFINITIME_POWER_LOG
+void SystemTask::PowerLogFillContext(PowerLogContext& context, uint32_t deferredS) {
+  const auto now = dateTimeController.CurrentDateTime();
+  context.epoch = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count());
+  context.uptimeS = static_cast<uint32_t>(dateTimeController.Uptime().count());
+  context.millivolts = batteryController.Voltage();
+  context.percent = batteryController.PercentRemaining();
+  context.charging = batteryController.IsCharging();
+  context.powerPresent = batteryController.IsPowerPresent();
+  context.systemState = static_cast<uint8_t>(state);
+  context.bleConnected = bleController.IsConnected();
+  context.locksNow = wakeLocksHeld;
+  context.deferredS = deferredS;
+  context.setAod = settingsController.GetAlwaysOnDisplaySetting();
+  context.setWakeBits = static_cast<uint32_t>(settingsController.getWakeUpModes().to_ulong());
+  context.touchAwakeInSleep = settingsController.isWakeUpModeOn(Controllers::Settings::WakeUpMode::DoubleTap);
+  const auto hrBackground = settingsController.GetHeartRateBackgroundMeasurementInterval();
+  // Raw setting: 65535 (no background measurement) must stay distinguishable from a real interval.
+  context.setHrBgS = hrBackground.has_value() ? hrBackground.value() : 65535u;
+  context.setChime = static_cast<uint8_t>(settingsController.GetChimeOption());
+  context.setNotif = static_cast<uint8_t>(settingsController.GetNotificationStatus());
+  context.setScreenTimeoutMs = settingsController.GetScreenTimeOut();
+  context.setBleRadio = settingsController.GetBleRadioEnabled();
+}
+
+void SystemTask::PowerLogWrite(bool flashAsleep, uint32_t deferredS) {
+  // Same flash wake/sleep dance as GoToRunning()/OnDisplayTaskSleeping(): the SPI NOR flash cannot
+  // be touched while it is in deep sleep, and must go back to sleep if the watch stays asleep.
+  if (flashAsleep) {
+    spi.Wakeup();
+    spiNorFlash.Wakeup();
+  }
+
+  PowerLogContext context;
+  PowerLogFillContext(context, deferredS);
+  PowerLogInstance().Record(fs, context);
+
+  if (flashAsleep) {
+    if (BootloaderVersion::IsValid()) {
+      spiNorFlash.Sleep();
+    }
+    spi.Sleep();
+  }
+}
+#endif

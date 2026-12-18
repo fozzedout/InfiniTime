@@ -43,6 +43,13 @@
  * CMSIS compatible layer to menage SysTick ticking source.
  *----------------------------------------------------------*/
 
+#ifdef INFINITIME_POWER_LOG
+/* Battery-drain diagnostic counters, defined in components/powerlog/PowerLog.cpp. This file is C,
+ * so it cannot include the class: only the two cumulative counters are shared. */
+extern volatile uint32_t powerlog_sleep_entries;
+extern volatile uint32_t powerlog_slept_rtc_ticks;
+#endif
+
 #if configTICK_SOURCE == FREERTOS_USE_SYSTICK
 
 
@@ -282,6 +289,13 @@ void vPortSuppressTicksAndSleep( TickType_t xExpectedIdleTime )
 
             exitTime = nrf_rtc_counter_get(portNRF_RTC_REG);
             diff =  (exitTime - enterTime) & portNRF_RTC_MAXTICKS;
+
+#ifdef INFINITIME_POWER_LOG
+            /* Battery-drain diagnostic: one entry into tickless sleep, plus the RTC ticks it covered
+             * (configTICK_RATE_HZ, i.e. cumulated MCU sleep time). */
+            powerlog_sleep_entries++;
+            powerlog_slept_rtc_ticks += diff;
+#endif
 
             /* It is important that we clear pending here so that our corrections are latest and in sync with tick_interrupt handler */
             NVIC_ClearPendingIRQ(portNRF_RTC_IRQn);

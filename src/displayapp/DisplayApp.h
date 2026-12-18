@@ -141,6 +141,13 @@ namespace Pinetime {
 
       bool isDimmed = false;
 
+#ifdef INFINITIME_SON_BUILD
+      // Tick at which the display last started running. The son face only accepts PRIME on a
+      // longer press when the screen has been on for >= 2 s (a press in a kit bag wakes the
+      // watch, and the button handler would still emit a longer press 1.8 s later).
+      TickType_t wakeTick = 0;
+#endif
+
       TickType_t CalculateSleepTime();
       TickType_t alwaysOnFrameCount;
       TickType_t alwaysOnStartTime;

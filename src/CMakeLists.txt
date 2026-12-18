@@ -432,6 +432,15 @@ list(APPEND SOURCE_FILES
         displayapp/screens/WatchFaceNumerals.cpp
         displayapp/screens/WatchFacePrideFlag.cpp
         displayapp/screens/WatchFaceLegend.cpp
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/WatchFaceEngine.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/WatchFaceSport.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/Activity.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportCommon.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportAssets.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportSeconds.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportDigits.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportRle.cpp>
+        $<$<BOOL:${INFINITIME_POWER_LOG}>:components/powerlog/PowerLog.cpp>
 
         ##
 
@@ -796,6 +805,24 @@ add_definitions(-DNRF52 -DNRF52832 -DNRF52832_XXAA -DNRF52_PAN_74 -DNRF52_PAN_64
 add_definitions(-DFREERTOS)
 add_definitions(-D__STACK_SIZE=1024)
 add_definitions(-D__HEAP_SIZE=0)
+
+# Son's watch build (Engine face + PRIME mode). Only defined when the CMake option is ON, so the
+# stock build stays byte-for-byte identical.
+if(INFINITIME_SON_BUILD)
+  add_definitions(-DINFINITIME_SON_BUILD)
+endif()
+
+# Battery-drain diagnostic log (/powerlog.csv). Only defined when the CMake option is ON: with the
+# flag off every use site is compiled out, so the stock build stays byte-for-byte identical.
+if(INFINITIME_POWER_LOG)
+  add_definitions(-DINFINITIME_POWER_LOG)
+endif()
+
+# BLE advertised device name. Only defined when it is not the stock "InfiniTime": with the default no
+# definition is added, so the compile command lines and the firmware stay byte-for-byte identical.
+if(NOT INFINITIME_DEVICE_NAME STREQUAL "InfiniTime")
+  add_compile_definitions(INFINITIME_DEVICE_NAME="${INFINITIME_DEVICE_NAME}")
+endif()
 add_definitions(-DMYNEWT_VAL_BLE_LL_RFMGMT_ENABLE_TIME=1500)
 add_definitions(-DLFS_CONFIG=libs/lfs_config.h)
 

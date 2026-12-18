@@ -3,6 +3,10 @@
 #include <components/heartrate/HeartRateController.h>
 #include <limits>
 
+#ifdef INFINITIME_POWER_LOG
+#include "components/powerlog/PowerLog.h"
+#endif
+
 #include "utility/Math.h"
 
 using namespace Pinetime::Applications;
@@ -159,11 +163,24 @@ void HeartRateTask::Work() {
     if ((newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring) &&
         (state == States::Waiting || state == States::Disabled)) {
       StartMeasurement();
+#ifdef INFINITIME_POWER_LOG
+      {
+        // Counted here, where the target state is known (StartMeasurement does not take one).
+        auto& powerLog = Pinetime::Controllers::PowerLogInstance();
+        powerLog.hrStarts = powerLog.hrStarts + 1;
+        if (newState == States::BackgroundMeasuring) {
+          powerLog.hrBgStarts = powerLog.hrBgStarts + 1;
+        }
+      }
+#endif
     } else if ((newState == States::Waiting || newState == States::Disabled) &&
                (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring)) {
       StopMeasurement();
     }
     state = newState;
+#ifdef INFINITIME_POWER_LOG
+    Pinetime::Controllers::PowerLogInstance().hrState = static_cast<uint8_t>(state);
+#endif
 
     if (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring) {
       HandleSensorData();
@@ -185,12 +202,29 @@ void HeartRateTask::StartMeasurement() {
   measurementSucceeded = false;
   count = 0;
   measurementStartTime = xTaskGetTickCount();
+#ifdef INFINITIME_POWER_LOG
+  {
+    auto& powerLog = Pinetime::Controllers::PowerLogInstance();
+    powerLog.hrStartTick = static_cast<uint32_t>(measurementStartTime);
+    powerLog.hrMeasuring = true;
+  }
+#endif
 }
 
 void HeartRateTask::StopMeasurement() {
   heartRateSensor.Disable();
   ppg.Reset(true);
   vTaskDelay(100);
+#ifdef INFINITIME_POWER_LOG
+  {
+    // Bank the sensor-on ticks of this measurement; the running one is added at record time.
+    auto& powerLog = Pinetime::Controllers::PowerLogInstance();
+    if (powerLog.hrMeasuring) {
+      powerLog.hrOnTicks = powerLog.hrOnTicks + (static_cast<uint32_t>(xTaskGetTickCount()) - powerLog.hrStartTick);
+      powerLog.hrMeasuring = false;
+    }
+  }
+#endif
 }
 
 void HeartRateTask::HandleSensorData() {
@@ -224,6 +258,9 @@ void HeartRateTask::HandleSensorData() {
   }
 
   if (bpm != 0) {
+#ifdef INFINITIME_POWER_LOG
+    Pinetime::Controllers::PowerLogInstance().hrOk = Pinetime::Controllers::PowerLogInstance().hrOk + 1;
+#endif
     // Maintain constant frequency acquisition in background mode
     // If the last measurement time is set to the start time, then the next measurement
     // will start exactly one background period after this one

@@ -20,6 +20,10 @@
 #include "components/fs/FS.h"
 #include "systemtask/SystemTask.h"
 
+#ifdef INFINITIME_POWER_LOG
+#include "components/powerlog/PowerLog.h"
+#endif
+
 using namespace Pinetime::Controllers;
 
 NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
@@ -141,6 +145,10 @@ void NimbleController::StartAdvertising() {
   struct ble_hs_adv_fields fields;
   struct ble_hs_adv_fields rsp_fields;
 
+#ifdef INFINITIME_POWER_LOG
+  Pinetime::Controllers::PowerLogInstance().bleAdv = Pinetime::Controllers::PowerLogInstance().bleAdv + 1;
+#endif
+
   memset(&adv_params, 0, sizeof(adv_params));
   memset(&fields, 0, sizeof(fields));
   memset(&rsp_fields, 0, sizeof(rsp_fields));
@@ -149,6 +157,9 @@ void NimbleController::StartAdvertising() {
   adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
   /* fast advertise for 30 sec */
   if (fastAdvCount < 15) {
+#ifdef INFINITIME_POWER_LOG
+    Pinetime::Controllers::PowerLogInstance().bleFastAdv = Pinetime::Controllers::PowerLogInstance().bleFastAdv + 1;
+#endif
     adv_params.itvl_min = 32;
     adv_params.itvl_max = 47;
     fastAdvCount++;
@@ -206,6 +217,18 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
         StartAdvertising();
       } else {
         connectionHandle = event->connect.conn_handle;
+#ifdef INFINITIME_POWER_LOG
+        {
+          auto& powerLog = Pinetime::Controllers::PowerLogInstance();
+          powerLog.bleConnects = powerLog.bleConnects + 1;
+          struct ble_gap_conn_desc established;
+          if (ble_gap_conn_find(event->connect.conn_handle, &established) == 0) {
+            powerLog.bleItvl = established.conn_itvl;
+            powerLog.bleLatency = established.conn_latency;
+            powerLog.bleSupTo = established.supervision_timeout;
+          }
+        }
+#endif
         bleController.Connect();
         systemTask.PushMessage(Pinetime::System::Messages::BleConnected);
         // Service discovery is deferred via systemtask
@@ -221,6 +244,10 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
         PersistBond(event->disconnect.conn);
       }
 
+#ifdef INFINITIME_POWER_LOG
+      Pinetime::Controllers::PowerLogInstance().bleDisconnects = Pinetime::Controllers::PowerLogInstance().bleDisconnects + 1;
+#endif
+
       currentTimeClient.Reset();
       alertNotificationClient.Reset();
       connectionHandle = BLE_HS_CONN_HANDLE_NONE;
@@ -235,6 +262,19 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       /* The central has updated the connection parameters. */
       NRF_LOG_INFO("Update event : BLE_GAP_EVENT_CONN_UPDATE");
       NRF_LOG_INFO("update status=%0X ", event->conn_update.status);
+#ifdef INFINITIME_POWER_LOG
+      {
+        // The parameters decide how much time the radio spends on air: store them as reported.
+        auto& powerLog = Pinetime::Controllers::PowerLogInstance();
+        powerLog.bleUpdates = powerLog.bleUpdates + 1;
+        struct ble_gap_conn_desc updated;
+        if (ble_gap_conn_find(event->conn_update.conn_handle, &updated) == 0) {
+          powerLog.bleItvl = updated.conn_itvl;
+          powerLog.bleLatency = updated.conn_latency;
+          powerLog.bleSupTo = updated.supervision_timeout;
+        }
+      }
+#endif
       break;
 
     case BLE_GAP_EVENT_CONN_UPDATE_REQ:
@@ -374,6 +414,9 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
 
     case BLE_GAP_EVENT_NOTIFY_TX:
       NRF_LOG_INFO("Notify event : BLE_GAP_EVENT_NOTIFY_TX");
+#ifdef INFINITIME_POWER_LOG
+      Pinetime::Controllers::PowerLogInstance().bleNtx = Pinetime::Controllers::PowerLogInstance().bleNtx + 1;
+#endif
       break;
 
     case BLE_GAP_EVENT_IDENTITY_RESOLVED:

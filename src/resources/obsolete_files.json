@@ -2,5 +2,53 @@
   {
     "path": "/example-of-obsolete-file.bin",
     "since": "1.11.0"
+  },
+  {
+    "path": "/images/sport_s0.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s1.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s2.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s3.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s4.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s5.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s6.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s7.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s8.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/images/sport_s9.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/fonts/sport_hr.bin",
+    "since": "1.16.1"
+  },
+  {
+    "path": "/fonts/sport_status.bin",
+    "since": "1.16.1"
   }
 ]

@@ -164,6 +164,10 @@ void DisplayApp::Init() {
   brightnessController.Init();
   ApplyBrightness();
   lvgl.Init();
+#ifdef INFINITIME_SON_BUILD
+  // The screen counts as "on" from boot, so a press during the first 2 s is ignored too.
+  wakeTick = xTaskGetTickCount();
+#endif
 }
 
 TickType_t DisplayApp::CalculateSleepTime() {
@@ -364,6 +368,9 @@ void DisplayApp::Refresh() {
         lv_disp_trig_activity(nullptr);
         ApplyBrightness();
         state = States::Running;
+#ifdef INFINITIME_SON_BUILD
+        wakeTick = xTaskGetTickCount();
+#endif
         break;
       case Messages::UpdateBleConnection:
         // Only used for recovery firmware
@@ -467,6 +474,17 @@ void DisplayApp::Refresh() {
           returnAppStack.Reset();
         }
         break;
+#ifdef INFINITIME_SON_BUILD
+      case Messages::ButtonLongerPressedMayArmPrime:
+        // The son's face owns the 1.8 s longer press on the clock (G2), only once the screen has
+        // been on for 2 s (G1). (G3) SystemTask attached the press-began-settled decision to this
+        // event, so a queued refused press can never borrow a later press's decision.
+        if (currentApp == Apps::Clock && (xTaskGetTickCount() - wakeTick) >= pdMS_TO_TICKS(2000) &&
+            currentScreen->OnButtonLongerPressed()) {
+          break;
+        }
+        [[fallthrough]];
+#endif
       case Messages::ButtonLongerPressed:
         // Create reboot app and open it instead
         LoadNewScreen(Apps::SysInfo, DisplayApp::FullRefreshDirections::Up);

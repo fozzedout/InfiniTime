@@ -6,8 +6,13 @@ using namespace Pinetime::Applications::Widgets;
 
 StatusIcons::StatusIcons(const Controllers::Battery& batteryController,
                          const Controllers::Ble& bleController,
-                         const Controllers::AlarmController& alarmController)
-  : batteryIcon(true), batteryController {batteryController}, bleController {bleController}, alarmController {alarmController} {
+                         const Controllers::AlarmController& alarmController,
+                         bool showBattery)
+  : batteryIcon(true),
+    batteryController {batteryController},
+    bleController {bleController},
+    alarmController {alarmController},
+    showBattery {showBattery} {
 }
 
 void StatusIcons::Create() {
@@ -26,7 +31,9 @@ void StatusIcons::Create() {
   alarmIcon = lv_label_create(container, nullptr);
   lv_label_set_text_static(alarmIcon, Screens::Symbols::bell);
 
-  batteryIcon.Create(container);
+  if (showBattery) {
+    batteryIcon.Create(container);
+  }
 
   lv_obj_align(container, nullptr, LV_ALIGN_IN_TOP_RIGHT, 0, 0);
 }
@@ -37,10 +44,12 @@ void StatusIcons::Update() {
     lv_obj_set_hidden(batteryPlug, !powerPresent.Get());
   }
 
-  batteryPercentRemaining = batteryController.PercentRemaining();
-  if (batteryPercentRemaining.IsUpdated()) {
-    auto batteryPercent = batteryPercentRemaining.Get();
-    batteryIcon.SetBatteryPercentage(batteryPercent);
+  if (showBattery) {
+    batteryPercentRemaining = batteryController.PercentRemaining();
+    if (batteryPercentRemaining.IsUpdated()) {
+      auto batteryPercent = batteryPercentRemaining.Get();
+      batteryIcon.SetBatteryPercentage(batteryPercent);
+    }
   }
 
   alarmEnabled = alarmController.AnyAlarmEnabled();

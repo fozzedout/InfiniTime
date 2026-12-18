@@ -3,6 +3,10 @@
 #include "systemtask/SystemTask.h"
 #include "drivers/PinMap.h"
 
+#ifdef INFINITIME_POWER_LOG
+#include "components/powerlog/PowerLog.h"
+#endif
+
 using namespace Pinetime::Controllers;
 
 void MotorController::Init() {
@@ -20,6 +24,10 @@ void MotorController::Ring(TimerHandle_t xTimer) {
 
 void MotorController::RunForDuration(uint8_t motorDuration) {
   if (motorDuration > 0 && xTimerChangePeriod(shortVib, pdMS_TO_TICKS(motorDuration), 0) == pdPASS && xTimerStart(shortVib, 0) == pdPASS) {
+#ifdef INFINITIME_POWER_LOG
+    // The motor blocks every other task, so its run count is a real cost in the log.
+    Pinetime::Controllers::PowerLogInstance().motorRuns = Pinetime::Controllers::PowerLogInstance().motorRuns + 1;
+#endif
     nrf_gpio_pin_clear(PinMap::Motor);
   }
 }

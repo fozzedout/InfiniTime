@@ -45,6 +45,9 @@ namespace Pinetime {
       SettingShakeThreshold,
       SettingBluetooth,
       SettingOTA,
+#ifdef INFINITIME_SON_BUILD
+      Activity,
+#endif
       Error
     };
 
@@ -58,6 +61,12 @@ namespace Pinetime {
       Numerals,
       PrideFlag,
       Legend,
+#ifdef INFINITIME_SON_BUILD
+      // Son-build faces only (see INFINITIME_SON_BUILD): nothing is compiled for them in the
+      // stock build. Sport is first so it is the fallback/default face.
+      Sport,
+      Engine
+#endif
     };
 
     template <Apps>

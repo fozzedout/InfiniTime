@@ -367,7 +367,11 @@ namespace Pinetime {
         WeatherFormat weatherFormat = WeatherFormat::Metric;
         Notification notificationStatus = Notification::On;
 
+#ifdef INFINITIME_SON_BUILD
+        Pinetime::Applications::WatchFace watchFace = Pinetime::Applications::WatchFace::Sport;
+#else
         Pinetime::Applications::WatchFace watchFace = Pinetime::Applications::WatchFace::Digital;
+#endif
         ChimesOption chimesOption = ChimesOption::None;
 
         PineTimeStyle PTS;
@@ -381,8 +385,18 @@ namespace Pinetime {
 
         Controllers::BrightnessController::Levels brightLevel = Controllers::BrightnessController::Levels::Medium;
 
+#if defined(INFINITIME_DAD_BUILD) || defined(INFINITIME_SON_BUILD)
+        bool dfuAndFsEnabledOnBoot = true; // No settings menu on these builds, so the user cannot enable OTA themselves
+#else
         bool dfuAndFsEnabledOnBoot = false;
+#endif
+#if defined(INFINITIME_DAD_BUILD) || defined(INFINITIME_SON_BUILD)
+        // Background HR measurement every 10 minutes instead of off: the face needs a reading
+        // without the user opening the HR app first.
+        uint16_t heartRateBackgroundPeriod = 600;
+#else
         uint16_t heartRateBackgroundPeriod = std::numeric_limits<uint16_t>::max(); // Disabled by default
+#endif
       };
 
       SettingsData settings;

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.10)
 set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose Debug or Release")
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
-project(pinetime VERSION 1.16.0 LANGUAGES C CXX ASM)
+project(pinetime VERSION 1.16.1 LANGUAGES C CXX ASM)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_CXX_STANDARD 20)
@@ -32,8 +32,40 @@ if(BUILD_RESOURCES)
   set(BUILD_RESOURCES true)
 endif()
 
+if(INFINITIME_SON_BUILD)
+  message("    * Son build (Engine face + PRIME) : Enabled")
+endif()
+
+if(INFINITIME_POWER_LOG)
+  message("    * Power log (battery-drain diagnostic, /powerlog.csv) : Enabled")
+endif()
+
+# Only shown when the name is overridden on the command line: the default name adds no line to the
+# configure output. (The cache entry is seeded further down, so the variable may not be defined here.)
+if(DEFINED INFINITIME_DEVICE_NAME AND NOT INFINITIME_DEVICE_NAME STREQUAL "InfiniTime")
+  message("    * BLE device name : ${INFINITIME_DEVICE_NAME}")
+endif()
+
 set(TARGET_DEVICE "PINETIME" CACHE STRING "Target device")
 set_property(CACHE TARGET_DEVICE PROPERTY STRINGS PINETIME MOY_TFK5 MOY_TIN5 MOY_TON5 MOY_UNK)
+
+# Son's watch build. OFF by default: with the flag off the stock firmware is unchanged.
+option(INFINITIME_SON_BUILD "Son's watch: Engine face, HR on at boot, PRIME mode" OFF)
+# Battery-drain diagnostic: cumulative counters written to /powerlog.csv, read back over BLE FS.
+# OFF by default: with the flag off the firmware is unchanged (not a single byte of new code).
+option(INFINITIME_POWER_LOG "Battery-drain diagnostic log to /powerlog.csv (developer use)" OFF)
+# BLE advertised device name, carried in the scan response. Defaults to "InfiniTime": with the default
+# no compile definition is emitted, so the stock firmware is unchanged.
+set(INFINITIME_DEVICE_NAME "InfiniTime" CACHE STRING "BLE advertised device name")
+# The name AD field costs 2 bytes of the 31-byte scan response, so the name itself is limited to 29 bytes.
+string(LENGTH "${INFINITIME_DEVICE_NAME}" INFINITIME_DEVICE_NAME_LEN)
+if(INFINITIME_DEVICE_NAME_LEN LESS 1 OR INFINITIME_DEVICE_NAME_LEN GREATER 29)
+  message(FATAL_ERROR "INFINITIME_DEVICE_NAME must be 1 to 29 bytes long (the 31-byte scan response holds 2 bytes of name AD header), got ${INFINITIME_DEVICE_NAME_LEN} byte(s): '${INFINITIME_DEVICE_NAME}'")
+endif()
+# INFINITIME_DAD_BUILD belongs to another tree; if it is passed here as well, refuse to guess.
+if(INFINITIME_SON_BUILD AND INFINITIME_DAD_BUILD)
+  message(FATAL_ERROR "INFINITIME_SON_BUILD and INFINITIME_DAD_BUILD are mutually exclusive: enable only one")
+endif()
 
 set(PROJECT_GIT_COMMIT_HASH "")
 

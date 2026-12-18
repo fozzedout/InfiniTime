@@ -72,5 +72,25 @@
       ],
       "bpp": 2,
       "size": 25
+   },
+   "sport_hr": {
+      "sources": [
+         {
+            "file": "/usr/share/fonts/rsms-inter-fonts/InterDisplay-Black.ttf",
+            "symbols": "0123456789-"
+         }
+      ],
+      "bpp": 4,
+      "size": 30
+   },
+   "sport_status": {
+      "sources": [
+         {
+            "file": "/usr/share/fonts/rsms-inter-fonts/Inter-Bold.ttf",
+            "symbols": " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ%-°"
+         }
+      ],
+      "bpp": 4,
+      "size": 13
    }
 }

@@ -40,6 +40,14 @@ namespace Pinetime {
           return false;
         }
 
+#ifdef INFINITIME_SON_BUILD
+        /** @return false if the event hasn't been handled. Only the son's watch face overrides
+         *  this (longer press = 1.8 s PRIME entry); the stock build keeps its exact vtable. */
+        virtual bool OnButtonLongerPressed() {
+          return false;
+        }
+#endif
+
       protected:
         bool running = true;
       };

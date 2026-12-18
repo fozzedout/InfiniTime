@@ -32,6 +32,10 @@
 #include "drivers/Watchdog.h"
 #include "systemtask/Messages.h"
 
+#ifdef INFINITIME_POWER_LOG
+#include "components/powerlog/PowerLog.h"
+#endif
+
 extern std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> NoInit_BackUpTime;
 
 namespace Pinetime {
@@ -99,6 +103,23 @@ namespace Pinetime {
         return state != SystemTaskState::Running;
       }
 
+#ifdef INFINITIME_SON_BUILD
+      // Read-only for the simulator harness: asserts that PRIME released its wake lock.
+      uint8_t WakeLocksHeld() const {
+        return wakeLocksHeld;
+      }
+
+      // Called from the button GPIOTE ISR on every pin edge. Records the tick of the FIRST edge
+      // since the last button event SystemTask processed, i.e. when the press physically began
+      // (bounces after it are ignored). Single writer (ISR) / single consumer (SystemTask).
+      void OnButtonEdgeFromISR(TickType_t tick) {
+        if (!buttonEdgePending) {
+          buttonEdgeTick = tick;
+          buttonEdgePending = true;
+        }
+      }
+#endif
+
     private:
       TaskHandle_t taskHandle;
 
@@ -136,8 +157,24 @@ namespace Pinetime {
       uint8_t wakeLocksHeld = 0;
       SystemTaskState state = SystemTaskState::Running;
 
+#ifdef INFINITIME_POWER_LOG
+      // Battery-drain diagnostic (see components/powerlog/PowerLog.h). SystemTask owns the flash
+      // sleep state, so it is also the only writer of /powerlog.csv.
+      uint32_t powerLogPendingMs = 0;    // ms accumulated since the last R row was due
+      bool powerLogFileTransfer = false; // BLE FS transfer in flight: never touch the flash
+      bool powerLogFirmwareUpdate = false;
+      void PowerLogFillContext(Controllers::PowerLogContext& context, uint32_t deferredS);
+      void PowerLogWrite(bool flashAsleep, uint32_t deferredS);
+#endif
+
       void HandleButtonAction(Controllers::ButtonActions action);
       bool fastWakeUpDone = false;
+#ifdef INFINITIME_SON_BUILD
+      volatile TickType_t buttonEdgeTick = 0;    // tick of the first edge of the unprocessed press
+      volatile bool buttonEdgePending = false;   // an edge stamp is waiting to be consumed
+      TickType_t awakeSince = 0;                 // tick of the last sleep->running transition (or boot)
+      bool pressMayArm = false;                  // current press began settled; SystemTask-only state
+#endif
 
       void GoToRunning();
       void GoToSleep();

@@ -36,6 +36,12 @@ namespace {
 }
 
 void MotionController::AdvanceDay() {
+#ifdef INFINITIME_SON_BUILD
+  activeMinutes = 0;
+  activityStartSteps = 0;
+  activityDayKey = 0xFFFFFFFFU;
+  activityMinute = 0xFFFFU;
+#endif
   --nbSteps; // Higher index = further in the past
   SetSteps(Days::Today, 0);
   if (service != nullptr) {
@@ -163,3 +169,26 @@ void MotionController::Init(Pinetime::Drivers::Bma421::DeviceTypes types) {
       break;
   }
 }
+
+#ifdef INFINITIME_SON_BUILD
+void MotionController::UpdateActivity(uint32_t dayKey, uint16_t minuteOfDay, uint32_t steps) {
+  if (dayKey != activityDayKey) {
+    // First sample of a new day (or first sample ever): reset with the daily step counter.
+    activityDayKey = dayKey;
+    activeMinutes = 0;
+    activityMinute = minuteOfDay;
+    activityStartSteps = steps;
+    return;
+  }
+  if (minuteOfDay == activityMinute) {
+    return;
+  }
+  // The previous minute has just ended. Use the step delta seen during it. (A large
+  // clock jump is evaluated as one finished minute; real time advances one minute at a time.)
+  if (steps >= activityStartSteps && (steps - activityStartSteps) >= kActiveMinuteSteps) {
+    activeMinutes++;
+  }
+  activityMinute = minuteOfDay;
+  activityStartSteps = steps;
+}
+#endif
