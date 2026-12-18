@@ -25,6 +25,9 @@ DateTime::DateTime(Controllers::Settings& settingsController) : settingsControll
 void DateTime::SetCurrentTime(std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> t) {
   xSemaphoreTake(mutex, portMAX_DELAY);
   this->currentDateTime = t;
+#ifdef INFINITIME_SON_BUILD
+  timeSet = true;
+#endif
   UpdateTime(previousSystickCounter, true); // Update internal state without updating the time
   xSemaphoreGive(mutex);
 }
@@ -46,6 +49,9 @@ void DateTime::SetTime(uint16_t year, uint8_t month, uint8_t day, uint8_t hour, 
 
   xSemaphoreTake(mutex, portMAX_DELAY);
   currentDateTime = std::chrono::system_clock::from_time_t(std::mktime(&tm));
+#ifdef INFINITIME_SON_BUILD
+  timeSet = true;
+#endif
   UpdateTime(previousSystickCounter, true);
   xSemaphoreGive(mutex);
 

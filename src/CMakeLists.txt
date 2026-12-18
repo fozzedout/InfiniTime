@@ -441,6 +441,7 @@ list(APPEND SOURCE_FILES
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportDigits.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportRle.cpp>
         $<$<BOOL:${INFINITIME_POWER_LOG}>:components/powerlog/PowerLog.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:components/persistence/PersistStore.cpp>
 
         ##
 

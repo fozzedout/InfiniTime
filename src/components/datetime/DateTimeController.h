@@ -139,6 +139,17 @@ namespace Pinetime {
       void Register(System::SystemTask* systemTask);
       void SetCurrentTime(std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> t);
       std::string FormattedTime();
+#ifdef INFINITIME_SON_BUILD
+      bool IsTimeSet() const {
+        return timeSet;
+      }
+
+      // main.cpp seeds the clock with the firmware's compile year on a cold boot; that placeholder
+      // must not count as a real time, or the persisted day-key check would discard today's data.
+      void MarkTimeUnset() {
+        timeSet = false;
+      }
+#endif
 
     private:
       void UpdateTime(uint32_t systickCounter, bool forceUpdate);
@@ -156,6 +167,9 @@ namespace Pinetime {
       bool isMidnightAlreadyNotified = false;
       bool isHourAlreadyNotified = true;
       bool isHalfHourAlreadyNotified = true;
+#ifdef INFINITIME_SON_BUILD
+      bool timeSet = false;
+#endif
       System::SystemTask* systemTask = nullptr;
       Controllers::Settings& settingsController;
     };

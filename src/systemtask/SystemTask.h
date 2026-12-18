@@ -36,6 +36,10 @@
 #include "components/powerlog/PowerLog.h"
 #endif
 
+#ifdef INFINITIME_SON_BUILD
+#include "components/persistence/PersistStore.h"
+#endif
+
 extern std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> NoInit_BackUpTime;
 
 namespace Pinetime {
@@ -174,11 +178,19 @@ namespace Pinetime {
       volatile bool buttonEdgePending = false;   // an edge stamp is waiting to be consumed
       TickType_t awakeSince = 0;                 // tick of the last sleep->running transition (or boot)
       bool pressMayArm = false;                  // current press began settled; SystemTask-only state
+      Controllers::PersistStore persistStore;
+      bool persistRestoreDone = false;
+      bool persistFirmwareUpdate = false;
+      bool persistFileTransfer = false;
+      void PersistCommit(TickType_t now);
 #endif
 
       void GoToRunning();
       void GoToSleep();
       void UpdateMotion();
+#ifdef INFINITIME_SON_BUILD
+      uint32_t TodayKey();
+#endif
       static constexpr TickType_t batteryMeasurementPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
 
       SystemMonitor monitor;

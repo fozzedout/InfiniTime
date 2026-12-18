@@ -37,6 +37,7 @@ namespace {
 
 void MotionController::AdvanceDay() {
 #ifdef INFINITIME_SON_BUILD
+  stepsBaseline = 0;
   activeMinutes = 0;
   activityStartSteps = 0;
   activityDayKey = 0xFFFFFFFFU;
@@ -49,7 +50,12 @@ void MotionController::AdvanceDay() {
   }
 }
 
-void MotionController::Update(int16_t x, int16_t y, int16_t z, uint32_t nbSteps) {
+void MotionController::Update(int16_t x, int16_t y, int16_t z, uint32_t sensorSteps) {
+#ifdef INFINITIME_SON_BUILD
+  const uint32_t nbSteps = sensorSteps + stepsBaseline;
+#else
+  const uint32_t nbSteps = sensorSteps;
+#endif
   uint32_t oldSteps = NbSteps(Days::Today);
   if (oldSteps != nbSteps && service != nullptr) {
     service->OnNewStepCountValue(nbSteps);
@@ -190,5 +196,23 @@ void MotionController::UpdateActivity(uint32_t dayKey, uint16_t minuteOfDay, uin
   }
   activityMinute = minuteOfDay;
   activityStartSteps = steps;
+}
+
+// Restore is deferred until the clock is valid (see SystemTask), so steps counted since boot are
+// already in the sensor counter and in the live step/trip/activity state. Merge instead of
+// overwriting: the saved step count joins the baseline (NbSteps = sensorSteps + baseline) and
+// today's cached count, while activityStartSteps moves by the same saved count so the current
+// minute's step delta ignores the restored steps and only sees motion since boot.
+void MotionController::Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSteps, uint32_t activeMinutes) {
+  stepsBaseline += steps;
+  SetSteps(Days::Today, NbSteps(Days::Today) + steps);
+  currentTripSteps += tripSteps;
+  activityStartSteps += steps;
+  if (activityDayKey == dayKey) {
+    this->activeMinutes += activeMinutes;
+  } else {
+    activityDayKey = dayKey;
+    this->activeMinutes = activeMinutes;
+  }
 }
 #endif

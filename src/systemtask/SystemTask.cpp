@@ -158,6 +158,9 @@ void SystemTask::Work() {
   motionSensor.Init();
   motionController.Init(motionSensor.DeviceType());
   settingsController.Init();
+#ifdef INFINITIME_SON_BUILD
+  persistStore.Load(fs);
+#endif
 #ifdef INFINITIME_POWER_LOG
   {
     // Boot row of the battery-drain log. The reset reason tells a watchdog/brown-out death from a
@@ -297,6 +300,9 @@ void SystemTask::Work() {
           PowerLogInstance().SetPendingWakeCause(WakeCause::Ble);
           powerLogFirmwareUpdate = true;
 #endif
+#ifdef INFINITIME_SON_BUILD
+          persistFirmwareUpdate = true;
+#endif
           GoToRunning();
           wakeLocksHeld++;
 #ifdef INFINITIME_POWER_LOG
@@ -308,7 +314,19 @@ void SystemTask::Work() {
 #ifdef INFINITIME_POWER_LOG
           powerLogFirmwareUpdate = false;
 #endif
+#ifdef INFINITIME_SON_BUILD
+          persistFirmwareUpdate = false;
+#endif
           if (bleController.State() == Pinetime::Controllers::Ble::FirmwareUpdateStates::Validated) {
+#ifdef INFINITIME_SON_BUILD
+            if (persistRestoreDone) {
+              persistStore.SetU32(Controllers::PersistStore::RecordId::DayKey, TodayKey());
+              persistStore.SetU32(Controllers::PersistStore::RecordId::Steps, motionController.NbSteps());
+              persistStore.SetU32(Controllers::PersistStore::RecordId::TripSteps, motionController.GetTripSteps());
+              persistStore.SetU32(Controllers::PersistStore::RecordId::ActiveMinutes, motionController.ActiveMinutes());
+              PersistCommit(xTaskGetTickCount());
+            }
+#endif
             NVIC_SystemReset();
           }
           wakeLocksHeld--;
@@ -318,6 +336,9 @@ void SystemTask::Work() {
 #ifdef INFINITIME_POWER_LOG
           PowerLogInstance().SetPendingWakeCause(WakeCause::Ble);
           powerLogFileTransfer = true;
+#endif
+#ifdef INFINITIME_SON_BUILD
+          persistFileTransfer = true;
 #endif
           GoToRunning();
           wakeLocksHeld++;
@@ -329,6 +350,9 @@ void SystemTask::Work() {
         case Messages::StopFileTransfer:
 #ifdef INFINITIME_POWER_LOG
           powerLogFileTransfer = false;
+#endif
+#ifdef INFINITIME_SON_BUILD
+          persistFileTransfer = false;
 #endif
           NRF_LOG_INFO("[systemtask] FS Stopped");
           wakeLocksHeld--;
@@ -534,6 +558,31 @@ void SystemTask::Work() {
       }
       monitor.Process();
       NoInit_BackUpTime = dateTimeController.CurrentDateTime();
+#ifdef INFINITIME_SON_BUILD
+      if (!persistRestoreDone && dateTimeController.IsTimeSet()) {
+        uint32_t savedDayKey = 0;
+        if (persistStore.GetU32(Controllers::PersistStore::RecordId::DayKey, savedDayKey) &&
+            savedDayKey == TodayKey()) {
+          uint32_t savedSteps = 0;
+          uint32_t savedTripSteps = 0;
+          uint32_t savedActiveMinutes = 0;
+          persistStore.GetU32(Controllers::PersistStore::RecordId::Steps, savedSteps);
+          persistStore.GetU32(Controllers::PersistStore::RecordId::TripSteps, savedTripSteps);
+          persistStore.GetU32(Controllers::PersistStore::RecordId::ActiveMinutes, savedActiveMinutes);
+          motionController.Restore(savedDayKey, savedSteps, savedTripSteps, savedActiveMinutes);
+        } else {
+          persistStore.Clear();
+        }
+        persistRestoreDone = true;
+      }
+      if (persistRestoreDone) {
+        persistStore.SetU32(Controllers::PersistStore::RecordId::DayKey, TodayKey());
+        persistStore.SetU32(Controllers::PersistStore::RecordId::Steps, motionController.NbSteps());
+        persistStore.SetU32(Controllers::PersistStore::RecordId::TripSteps, motionController.GetTripSteps());
+        persistStore.SetU32(Controllers::PersistStore::RecordId::ActiveMinutes, motionController.ActiveMinutes());
+        PersistCommit(xTaskGetTickCount());
+      }
+#endif
       if (nrf_gpio_pin_read(PinMap::Button) == 0) {
         watchdog.Reload();
       }
@@ -604,6 +653,36 @@ void SystemTask::GoToSleep() {
   state = SystemTaskState::GoingToSleep;
 };
 
+#ifdef INFINITIME_SON_BUILD
+uint32_t SystemTask::TodayKey() {
+  return static_cast<uint32_t>(dateTimeController.Year()) * 372u + static_cast<uint32_t>(dateTimeController.DayOfYear());
+}
+
+void SystemTask::PersistCommit(TickType_t now) {
+  if (persistFirmwareUpdate || persistFileTransfer) {
+    return;
+  }
+  if (state == SystemTaskState::GoingToSleep) {
+    return;
+  }
+  if (!persistStore.CommitDue(now)) {
+    return;
+  }
+  const bool flashAsleep = state == SystemTaskState::Sleeping;
+  if (flashAsleep) {
+    spi.Wakeup();
+    spiNorFlash.Wakeup();
+  }
+  persistStore.CommitIfDue(fs, now);
+  if (flashAsleep) {
+    if (BootloaderVersion::IsValid()) {
+      spiNorFlash.Sleep();
+    }
+    spi.Sleep();
+  }
+}
+#endif
+
 void SystemTask::UpdateMotion() {
   // Unconditionally update motion
   // Reading steps/motion characteristics must return up to date information even when not subscribed to notifications
@@ -615,8 +694,7 @@ void SystemTask::UpdateMotion() {
   {
     // Sport face's active-minute tracker: runs whenever motion is updated, independent
     // of which screen (if any) is open.
-    const uint32_t dayKey = static_cast<uint32_t>(dateTimeController.Year()) * 372u +
-                            static_cast<uint32_t>(dateTimeController.DayOfYear());
+    const uint32_t dayKey = TodayKey();
     const uint16_t minuteOfDay = static_cast<uint16_t>(dateTimeController.Hours() * 60u + dateTimeController.Minutes());
     motionController.UpdateActivity(dayKey, minuteOfDay, motionController.NbSteps());
   }

@@ -27,7 +27,7 @@ namespace Pinetime {
 
       void AdvanceDay();
 
-      void Update(int16_t x, int16_t y, int16_t z, uint32_t nbSteps);
+      void Update(int16_t x, int16_t y, int16_t z, uint32_t sensorSteps);
 
 #ifdef INFINITIME_SON_BUILD
       // Sport watch face: active minutes for today. A minute counts as active when the
@@ -39,6 +39,7 @@ namespace Pinetime {
         return activeMinutes;
       }
       void UpdateActivity(uint32_t dayKey, uint16_t minuteOfDay, uint32_t steps);
+      void Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSteps, uint32_t activeMinutes);
 #endif
 
       int16_t X() const {
@@ -98,6 +99,7 @@ namespace Pinetime {
       TickType_t time = 0;
 
 #ifdef INFINITIME_SON_BUILD
+      uint32_t stepsBaseline = 0;
       uint32_t activeMinutes = 0;
       uint32_t activityStartSteps = 0;
       uint32_t activityDayKey = 0xFFFFFFFFU;
