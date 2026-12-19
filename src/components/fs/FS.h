@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <FreeRTOS.h>
+#include <semphr.h>
 #include "drivers/SpiNorFlash.h"
 #include <littlefs/lfs.h>
 
@@ -41,6 +43,34 @@ namespace Pinetime {
 
     private:
       Pinetime::Drivers::SpiNorFlash& flashDriver;
+
+      /*
+       * LittleFS is built without LFS_THREADSAFE and is used from DisplayApp (settings),
+       * NimBLE (FSService/bonds) and SystemTask (step count persistence); one mutex per
+       * lfs call is what LFS_THREADSAFE would do.
+       * Lock order invariant: FS mutex is always taken before the SPI bus mutex
+       * (SpiMaster), never after; nothing calls FS:: while holding the SPI mutex.
+       */
+      class Lock {
+      public:
+        explicit Lock(SemaphoreHandle_t m) : mutex {m} {
+          if (mutex != nullptr) {
+            xSemaphoreTake(mutex, portMAX_DELAY);
+          }
+        }
+        ~Lock() {
+          if (mutex != nullptr) {
+            xSemaphoreGive(mutex);
+          }
+        }
+        Lock(const Lock&) = delete;
+        Lock& operator=(const Lock&) = delete;
+
+      private:
+        SemaphoreHandle_t mutex;
+      };
+
+      SemaphoreHandle_t mutex = nullptr;
 
       /*
        * External Flash MAP (4 MBytes)

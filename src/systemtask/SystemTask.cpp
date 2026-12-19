@@ -249,6 +249,8 @@ void SystemTask::Work() {
         case Messages::BleFirmwareUpdateFinished:
           if (bleController.State() == Pinetime::Controllers::Ble::FirmwareUpdateStates::Validated) {
             if (stepCountRestored) {
+              // Last save before the reset; the device is Running here, which is safe
+              // because FS calls are serialised by the FS mutex.
               SaveStepCount();
             }
             NVIC_SystemReset();
@@ -523,8 +525,12 @@ void SystemTask::UpdateStepCount() {
     }
     stepCountRestored = true;
   }
+  // Only commit to flash while the screen is off (Sleeping/AOD), so the busy-polling
+  // SPI flash erase/program never runs on SystemTask (priority 1) while the priority-0
+  // DisplayApp is in use; any unsaved steps are written on the next sleep.
   if ((savedStepCount.day == today && savedStepCount.steps == motionController.NbSteps()) ||
-      xTaskGetTickCount() - lastStepCountSave < stepCountSavePeriod || state == SystemTaskState::GoingToSleep ||
+      xTaskGetTickCount() - lastStepCountSave < stepCountSavePeriod ||
+      (state != SystemTaskState::Sleeping && state != SystemTaskState::AODSleeping) ||
       bleController.State() == Controllers::Ble::FirmwareUpdateStates::Running) {
     return;
   }
