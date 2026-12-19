@@ -36,6 +36,7 @@ namespace {
 }
 
 void MotionController::AdvanceDay() {
+  restoredSteps = 0;
   --nbSteps; // Higher index = further in the past
   SetSteps(Days::Today, 0);
   if (service != nullptr) {
@@ -43,7 +44,16 @@ void MotionController::AdvanceDay() {
   }
 }
 
+void MotionController::RestoreSteps(uint32_t steps) {
+  restoredSteps += steps;
+  SetSteps(Days::Today, NbSteps(Days::Today) + steps);
+  if (service != nullptr) {
+    service->OnNewStepCountValue(NbSteps(Days::Today));
+  }
+}
+
 void MotionController::Update(int16_t x, int16_t y, int16_t z, uint32_t nbSteps) {
+  nbSteps += restoredSteps;
   uint32_t oldSteps = NbSteps(Days::Today);
   if (oldSteps != nbSteps && service != nullptr) {
     service->OnNewStepCountValue(nbSteps);

@@ -142,6 +142,22 @@ namespace Pinetime {
       void GoToRunning();
       void GoToSleep();
       void UpdateMotion();
+      static constexpr uint8_t stepCountFormatVersion = 1;
+
+      struct StepCount {
+        uint8_t version = stepCountFormatVersion;
+        uint32_t day = 0;
+        uint32_t steps = 0;
+      };
+
+      static constexpr TickType_t stepCountSavePeriod = pdMS_TO_TICKS(60 * 1000);
+      StepCount savedStepCount;
+      bool stepCountRestored = false;
+      TickType_t lastStepCountSave = 0;
+      uint32_t CurrentDay();
+      void LoadStepCount();
+      void SaveStepCount();
+      void UpdateStepCount();
       static constexpr TickType_t batteryMeasurementPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
 
       SystemMonitor monitor;
