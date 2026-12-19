@@ -77,6 +77,14 @@ namespace Pinetime {
 
       void SetFullRefresh(FullRefreshDirections direction);
 
+#ifdef INFINITIME_SON_BUILD
+      // Read-only touch state for the son's Sport face: the point that came with the current
+      // gesture and whether a finger is still down (the face opens Activity on lift).
+      const Pinetime::Controllers::TouchHandler& Touch() const {
+        return touchHandler;
+      }
+#endif
+
       void Register(Pinetime::System::SystemTask* systemTask);
       void Register(Pinetime::Controllers::SimpleWeatherService* weatherService);
       void Register(Pinetime::Controllers::MusicService* musicService);

@@ -4,6 +4,7 @@
 
 #include <lvgl/lvgl.h>
 #include <cstdint>
+#include <FreeRTOS.h>
 #include "displayapp/screens/Screen.h"
 #include "displayapp/apps/Apps.h"
 #include "displayapp/Controllers.h"
@@ -59,6 +60,14 @@ namespace Pinetime {
         void PlacePair(lv_obj_t* img[2], uint8_t value, const SportAssets::Glyph table[10], const lv_img_dsc_t* imgs,
                        int spacingQ8, int originX, int baselineY, uint8_t shown[2]);
         void CenterLabel(lv_obj_t* label, const char* text, int centerX, int baselineY, int letterSpace = 0);
+        void BeginPress(int x, int y);
+        void TrackPress(int x, int y);
+        void EndPress();
+        void CancelPress();
+        void OpenActivity();
+        void SetBarsHighlight(bool on);
+        void PollPress();
+        static void PressTaskCallback(lv_task_t* task);
 
         Controllers::DateTime& dateTimeController;
         const Controllers::Battery& batteryController;
@@ -111,10 +120,23 @@ namespace Pinetime {
         int16_t lastWeatherTemp = 0x7FFF;
         int16_t lastWeatherIcon = -1;
 
-        uint16_t tapX = 0;
-        uint16_t tapY = 0;
+        // Press tracking: the face opens Activity when a press that started on the bars lifts
+        // without having travelled (it does not wait for the touch controller's Tap gesture).
+        static constexpr int kTapSlop = 24; // px a press may drift and still count as a press
+        bool pressActive = false;
+        bool pressOnBars = false;
+        bool pressCancelled = false;
+        static constexpr uint32_t kGestureMatchMs = 1000; // a late Tap/DoubleTap may belong to the press that just ended
+        bool activityRequested = false; // per instance: DisplayApp destroys the face when Activity opens
+        bool lastPressValid = false;    // the ended press (downX/Y, lastX/Y) can still claim a late gesture
+        TickType_t pressEndTick = 0;
+        int downX = 0;
+        int downY = 0;
+        int lastX = 0; // last touching sample of the current/ended press
+        int lastY = 0;
         bool fallbackVisible = false;
 
+        lv_task_t* taskPress = nullptr;
         lv_task_t* taskRefresh = nullptr;
       };
     }

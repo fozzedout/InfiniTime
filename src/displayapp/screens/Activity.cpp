@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "components/motion/MotionController.h"
+#include "displayapp/DisplayApp.h"
 #include "displayapp/screens/Symbols.h"
 
 using namespace Pinetime::Applications::Screens;
@@ -24,41 +25,43 @@ namespace {
   }
 }
 
-Activity::Activity(Controllers::MotionController& motionController) : motionController {motionController} {
+Activity::Activity(Controllers::MotionController& motionController, DisplayApp* displayApp)
+  : motionController {motionController}, displayApp {displayApp} {
   lv_obj_set_style_local_bg_color(lv_scr_act(), LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_BLACK);
   lv_obj_set_style_local_bg_opa(lv_scr_act(), LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
 
-  bar.Create(lv_scr_act(), 0);
+  lv_obj_t* page = lv_scr_act();
+  bar.Create(page, 0);
 
-  auto makeLabel = [](const lv_font_t* font, uint32_t colour) {
-    lv_obj_t* l = lv_label_create(lv_scr_act(), nullptr);
+  auto makeLabel = [](lv_obj_t* parent, const lv_font_t* font, uint32_t colour) {
+    lv_obj_t* l = lv_label_create(parent, nullptr);
     lv_obj_set_style_local_text_font(l, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, font);
     lv_obj_set_style_local_text_color(l, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(colour));
     lv_obj_set_click(l, false);
     return l;
   };
 
-  labelTitle = makeLabel(&jetbrains_mono_bold_20, kColourWhite);
+  labelTitle = makeLabel(page, &jetbrains_mono_bold_20, kColourWhite);
   lv_label_set_text_static(labelTitle, "STEPS");
   lv_obj_set_pos(labelTitle, 70, BaselineTop(&jetbrains_mono_bold_20, 28));
 
-  labelPage = makeLabel(&jetbrains_mono_bold_20, kColourMuted);
+  labelPage = makeLabel(page, &jetbrains_mono_bold_20, kColourMuted);
   lv_label_set_text_static(labelPage, "1/3");
   lv_obj_set_pos(labelPage, 198, BaselineTop(&jetbrains_mono_bold_20, 226));
 
-  labelValue = makeLabel(&jetbrains_mono_42, kColourWhite);
+  labelValue = makeLabel(page, &jetbrains_mono_42, kColourWhite);
   lv_label_set_text_static(labelValue, "0");
   lv_obj_set_pos(labelValue, 70, BaselineTop(&jetbrains_mono_42, 92));
 
-  labelUnit = makeLabel(&jetbrains_mono_bold_20, kColourUnit);
+  labelUnit = makeLabel(page, &jetbrains_mono_bold_20, kColourUnit);
   lv_label_set_text_static(labelUnit, "steps");
   lv_obj_set_pos(labelUnit, 72, BaselineTop(&jetbrains_mono_bold_20, 114));
 
-  labelPercent = makeLabel(&jetbrains_mono_42, kColourWhite);
+  labelPercent = makeLabel(page, &jetbrains_mono_42, kColourWhite);
   lv_label_set_text_static(labelPercent, "0%");
   lv_obj_set_pos(labelPercent, 70, BaselineTop(&jetbrains_mono_42, 158));
 
-  labelTarget = makeLabel(&jetbrains_mono_bold_20, kColourMuted);
+  labelTarget = makeLabel(page, &jetbrains_mono_bold_20, kColourMuted);
   lv_label_set_text_static(labelTarget, "Goal: 10000");
   lv_obj_set_pos(labelTarget, 72, BaselineTop(&jetbrains_mono_bold_20, 180));
 
@@ -81,12 +84,20 @@ void Activity::SetLabel(lv_obj_t* label, const char* text, int x, int baselineY,
   lv_obj_set_pos(label, x, BaselineTop(font, baselineY));
 }
 
-void Activity::SelectMetric(uint8_t newMetric) {
-  metric = newMetric % 3;
+void Activity::SelectMetric(uint8_t newMetric, int8_t direction) {
+  // Page change uses the display's hardware vertical scroll (as the stock Notifications and
+  // Settings pages do): the next page is drawn off-screen in 4-line strips and the ST7789's
+  // scroll start moves 4 lines per strip, so the old page slides out as the new one slides in
+  // at the panel's own scan rate, with no intermediate full-screen frames.
+  if (displayApp != nullptr) {
+    displayApp->SetFullRefresh(direction > 0 ? DisplayApp::FullRefreshDirections::Up : DisplayApp::FullRefreshDirections::Down);
+  }
+  metric = newMetric;
   bar.SetMetric(metric);
   lastMetric = 0xFF;
   lastValue = 0xFFFFFFFFU;
   Refresh();
+  lv_obj_invalidate(lv_scr_act());
 }
 
 void Activity::UpdateLabels(uint32_t value, uint32_t target, bool met, uint32_t percent, const char* valueText,
@@ -98,9 +109,9 @@ void Activity::UpdateLabels(uint32_t value, uint32_t target, bool met, uint32_t 
   static constexpr const char* titles[3] = {"STEPS", "DISTANCE", "ACTIVE TIME"};
   lv_label_set_text_static(labelTitle, titles[metric]);
   lv_obj_set_style_local_text_color(labelTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(accent));
-  char page[8];
-  std::snprintf(page, sizeof(page), "%u/3", static_cast<unsigned>(metric + 1));
-  lv_label_set_text(labelPage, page);
+  char pageText[8];
+  std::snprintf(pageText, sizeof(pageText), "%u/3", static_cast<unsigned>(metric + 1));
+  lv_label_set_text(labelPage, pageText);
   SetLabel(labelValue, valueText, 70, 92, &jetbrains_mono_42, kColourWhite);
   SetLabel(labelUnit, unitText, 72, 114, &jetbrains_mono_bold_20, kColourUnit);
   char pct[12];
@@ -157,11 +168,19 @@ void Activity::Refresh() {
 
 bool Activity::OnTouchEvent(TouchEvents event) {
   if (event == TouchEvents::SwipeUp) {
-    SelectMetric(static_cast<uint8_t>((metric + 1) % 3));
+    if (metric < 2) {
+      SelectMetric(static_cast<uint8_t>(metric + 1), +1);
+    }
     return true;
   }
   if (event == TouchEvents::SwipeDown) {
-    SelectMetric(static_cast<uint8_t>((metric + 2) % 3));
+    if (metric > 0) {
+      SelectMetric(static_cast<uint8_t>(metric - 1), -1);
+    } else {
+      // At the top of the list: stop the screen so DisplayApp pops back to the Sport face
+      // (DisplayApp only maps SwipeRight to "back" because Activity is opened with LeftAnim).
+      running = false;
+    }
     return true;
   }
   return false;

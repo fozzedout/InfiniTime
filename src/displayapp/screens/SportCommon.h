@@ -45,6 +45,11 @@ namespace Pinetime {
         // Builds the path from the top of the bar along the stem/arc/tail up to `frac` (0..1).
         uint16_t BuildBarPath(const BarSpec& spec, float frac, lv_point_t* pts, uint8_t maxPts);
 
+        // True when (x, y) lands on the drawn bar shape on the Sport face, with a finger-sized margin:
+        // the three stems (x 15/31/47, 8 px wide, y 12..181), the quarter arcs and tails below
+        // y = 181 out to the ticks (x 101) and the symbols (x 105..119, y 186..232).
+        bool BarsHit(int x, int y);
+
         const SportAssets::Icon* IconForMetric(uint8_t metric);
 
         // Owns one bar's LVGL lines/tick/symbol and updates colours/state.
@@ -59,9 +64,11 @@ namespace Pinetime {
           lv_point_t tickPts[2] = {};
           uint16_t trackCount = 0;
           uint8_t currentMetric = 0xFF;
+          bool highlighted = false;
 
           void Create(lv_obj_t* parent, uint8_t metric);
           void SetMetric(uint8_t metric);
+          void SetHighlight(bool on);
           void Update(uint32_t value, uint32_t target);
         };
       }

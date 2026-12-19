@@ -20,19 +20,20 @@ namespace Pinetime {
 
       class Activity : public Screen {
       public:
-        explicit Activity(Controllers::MotionController& motionController);
+        Activity(Controllers::MotionController& motionController, DisplayApp* displayApp);
         ~Activity() override;
 
         void Refresh() override;
         bool OnTouchEvent(TouchEvents event) override;
 
       private:
-        void SelectMetric(uint8_t metric);
+        void SelectMetric(uint8_t newMetric, int8_t direction);
         void UpdateLabels(uint32_t value, uint32_t target, bool met, uint32_t percent, const char* valueText,
                           const char* unitText, const char* targetText);
         void SetLabel(lv_obj_t* label, const char* text, int x, int baselineY, const lv_font_t* font, uint32_t colour);
 
         Controllers::MotionController& motionController;
+        DisplayApp* displayApp;
         Sport::BarView bar;
         lv_obj_t* labelTitle = nullptr;
         lv_obj_t* labelPage = nullptr;
@@ -53,7 +54,7 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::stopWatch;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        return new Screens::Activity(controllers.motionController);
+        return new Screens::Activity(controllers.motionController, controllers.displayApp);
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {

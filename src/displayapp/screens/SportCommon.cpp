@@ -108,6 +108,10 @@ namespace Pinetime {
           return count;
         }
 
+        bool BarsHit(int x, int y) {
+          return (x <= 56 && y <= 236) || (y >= 179 && x <= 122);
+        }
+
         void BarView::Create(lv_obj_t* parent, uint8_t metric) {
           if (track != nullptr) {
             return;
@@ -132,6 +136,7 @@ namespace Pinetime {
           trackCount = BuildBarPath(*spec, 1.0f, trackPts, sizeof(trackPts) / sizeof(trackPts[0]));
           lv_line_set_points(track, trackPts, trackCount);
           lv_obj_set_style_local_line_color(track, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(spec->trackColor));
+          highlighted = false;
 
           tickPts[0] = {101, static_cast<lv_coord_t>(spec->tailY - 5)};
           tickPts[1] = {101, static_cast<lv_coord_t>(spec->tailY + 5)};
@@ -141,6 +146,17 @@ namespace Pinetime {
           lv_img_set_src(symbol, ic->img);
           lv_obj_set_pos(symbol, ic->x, ic->y);
           lv_obj_set_hidden(fill, true);
+        }
+
+        void BarView::SetHighlight(bool on) {
+          if (spec == nullptr || track == nullptr || on == highlighted) {
+            return;
+          }
+          highlighted = on;
+          lv_obj_set_style_local_line_color(track,
+                                             LV_LINE_PART_MAIN,
+                                             LV_STATE_DEFAULT,
+                                             lv_color_hex(on ? spec->dimSymbol : spec->trackColor));
         }
 
         void BarView::Update(uint32_t value, uint32_t target) {

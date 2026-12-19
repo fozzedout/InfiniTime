@@ -5,6 +5,7 @@
 #include <lvgl/src/lv_misc/lv_txt.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
 
 #include "components/alarm/AlarmController.h"
@@ -207,6 +208,10 @@ WatchFaceSport::WatchFaceSport(Controllers::DateTime& dateTimeController,
 }
 
 WatchFaceSport::~WatchFaceSport() {
+  if (taskPress != nullptr) {
+    lv_task_del(taskPress);
+    taskPress = nullptr;
+  }
   if (taskRefresh != nullptr) {
     lv_task_del(taskRefresh);
     taskRefresh = nullptr;
@@ -408,29 +413,176 @@ void WatchFaceSport::Refresh() {
 }
 
 bool WatchFaceSport::OnTouchEvent(TouchEvents event) {
-  if (event == TouchEvents::Tap) {
-    // Dedicated HR tile: x = 124..234, y = 167..229.
-    if (tapX >= 124 && tapX <= 234 && tapY >= 167 && tapY <= 229) {
+  int gx = lastX;
+  int gy = lastY;
+  bool fingerDown = false;
+  if (displayApp != nullptr) {
+    gx = displayApp->Touch().GetX();
+    gy = displayApp->Touch().GetY();
+    fingerDown = displayApp->Touch().IsTouching();
+  }
+
+  if (event == TouchEvents::Tap || event == TouchEvents::DoubleTap) {
+    // The controller reports Tap/DoubleTap after the finger has lifted (after its double-tap
+    // window). Work out which press the gesture belongs to:
+    //  - the press still being tracked, if the finger is actually up (its lift sample was lost
+    //    or has not been polled yet): finish it now with its own verdict;
+    //  - the press that ended just before, if the gesture lands where that press lifted: it has
+    //    already had its verdict on lift (it would have opened Activity if it qualified);
+    //  - otherwise a press that no touching sample reached (e.g. a quick tap while the face was
+    //    busy drawing): judge it on the gesture's own point.
+    // A press that is still down when a gesture arrives is a newer press; the gesture is left
+    // alone so it cannot end or veto that press (a DoubleTap reported on the second touch of a
+    // double tap on the bars is swallowed so it does not put the watch to sleep; that press
+    // opens Activity on lift).
+    if (pressActive && fingerDown) {
+      return event == TouchEvents::DoubleTap && pressOnBars && !pressCancelled;
+    }
+    int px = gx;
+    int py = gy;
+    bool known = false;
+    bool qualifies = false;
+    if (pressActive) {
+      px = downX;
+      py = downY;
+      known = true;
+      qualifies = pressOnBars && !pressCancelled;
+      if (!qualifies) {
+        SetBarsHighlight(false);
+      }
+      EndPress();
+    } else if (lastPressValid && (xTaskGetTickCount() - pressEndTick) < pdMS_TO_TICKS(kGestureMatchMs) &&
+               std::abs(gx - lastX) <= kTapSlop && std::abs(gy - lastY) <= kTapSlop) {
+      px = downX;
+      py = downY;
+      known = true;
+      qualifies = false; // a qualifying press opened Activity on lift and this face is gone
+    }
+    lastPressValid = false;
+
+    if (event == TouchEvents::Tap && px >= 124 && px <= 234 && py >= 167 && py <= 229) {
+      // Dedicated HR tile: x = 124..234, y = 167..229.
       if (displayApp != nullptr) {
         displayApp->StartApp(Apps::HeartRate, DisplayApp::FullRefreshDirections::None);
       }
       return true;
     }
-    // Bars area: left stem strips plus the bottom arc/tail/symbol band. The status tile
-    // (x 58..123, y 92..175) is deliberately not part of it.
-    if ((tapY >= 181 && tapX <= 120) || tapX <= 54) {
-      if (displayApp != nullptr) {
-        displayApp->StartApp(Apps::Activity, DisplayApp::FullRefreshDirections::LeftAnim);
-      }
+    // Bars area (Sport::BarsHit): left stem strips plus the bottom arc/tail/symbol band. A
+    // DoubleTap on the bars also opens Activity rather than putting the watch to sleep.
+    if (known ? qualifies : Sport::BarsHit(px, py)) {
+      OpenActivity();
       return true;
     }
+    return false;
+  }
+  if (event == TouchEvents::LongTap) {
+    return pressActive && pressOnBars && !pressCancelled;
+  }
+  if (event == TouchEvents::SwipeUp || event == TouchEvents::SwipeDown || event == TouchEvents::SwipeLeft ||
+      event == TouchEvents::SwipeRight) {
+    if (pressActive && pressOnBars && !pressCancelled) {
+      if (fingerDown) {
+        TrackPress(gx, gy);
+      }
+      if (!pressCancelled) {
+        return true;
+      }
+    }
+    return false;
   }
   return false;
 }
 
 bool WatchFaceSport::OnTouchEvent(uint16_t x, uint16_t y) {
-  tapX = x;
-  tapY = y;
+  // Only called by DisplayApp while a finger is down.
+  if (!pressActive) {
+    BeginPress(x, y);
+  } else {
+    TrackPress(x, y);
+  }
   return false;
+}
+
+void WatchFaceSport::BeginPress(int x, int y) {
+  pressActive = true;
+  pressCancelled = false;
+  lastPressValid = false;
+  downX = x;
+  downY = y;
+  lastX = x;
+  lastY = y;
+  pressOnBars = Sport::BarsHit(x, y);
+  if (pressOnBars) {
+    SetBarsHighlight(true);
+  }
+  if (taskPress == nullptr) {
+    taskPress = lv_task_create(PressTaskCallback, 20, LV_TASK_PRIO_MID, this);
+  }
+}
+
+// Fed only with samples taken while the finger is down: the lift frame's coordinates are never
+// used to judge travel.
+void WatchFaceSport::TrackPress(int x, int y) {
+  lastX = x;
+  lastY = y;
+  if (pressOnBars && !pressCancelled && (std::abs(x - downX) > kTapSlop || std::abs(y - downY) > kTapSlop)) {
+    CancelPress();
+  }
+}
+
+void WatchFaceSport::CancelPress() {
+  pressCancelled = true;
+  SetBarsHighlight(false);
+}
+
+void WatchFaceSport::EndPress() {
+  pressActive = false;
+  lastPressValid = true;
+  pressEndTick = xTaskGetTickCount();
+  if (taskPress != nullptr) {
+    lv_task_del(taskPress);
+    taskPress = nullptr;
+  }
+}
+
+void WatchFaceSport::OpenActivity() {
+  if (activityRequested) {
+    return;
+  }
+  activityRequested = true;
+  if (displayApp != nullptr) {
+    displayApp->StartApp(Apps::Activity, DisplayApp::FullRefreshDirections::LeftAnim);
+  }
+}
+
+void WatchFaceSport::SetBarsHighlight(bool on) {
+  for (uint8_t i = 0; i < 3; ++i) {
+    bars[i].SetHighlight(on);
+  }
+}
+
+void WatchFaceSport::PollPress() {
+  if (!pressActive) {
+    return;
+  }
+  if (displayApp == nullptr) {
+    EndPress();
+    return;
+  }
+  if (displayApp->Touch().IsTouching()) {
+    TrackPress(displayApp->Touch().GetX(), displayApp->Touch().GetY());
+    return;
+  }
+  // Lifted: judge the press on its touching samples only.
+  if (pressOnBars && !pressCancelled) {
+    OpenActivity();
+  } else {
+    SetBarsHighlight(false);
+  }
+  EndPress();
+}
+
+void WatchFaceSport::PressTaskCallback(lv_task_t* task) {
+  static_cast<WatchFaceSport*>(task->user_data)->PollPress();
 }
 #endif
