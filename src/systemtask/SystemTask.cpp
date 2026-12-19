@@ -138,6 +138,7 @@ void SystemTask::Work() {
   motionSensor.Init();
   motionController.Init(motionSensor.DeviceType());
   settingsController.Init();
+  LoadStepCount();
 
   displayApp.Register(this);
   displayApp.Register(&nimbleController.weather());
@@ -247,6 +248,11 @@ void SystemTask::Work() {
           break;
         case Messages::BleFirmwareUpdateFinished:
           if (bleController.State() == Pinetime::Controllers::Ble::FirmwareUpdateStates::Validated) {
+            if (stepCountRestored) {
+              // Last save before the reset; the device is Running here, which is safe
+              // because FS calls are serialised by the FS mutex.
+              SaveStepCount();
+            }
             NVIC_SystemReset();
           }
           wakeLocksHeld--;
@@ -380,6 +386,7 @@ void SystemTask::Work() {
     elapsed = xTaskGetTickCount() - lastStateUpdate;
     if (elapsed >= stateUpdatePeriod) {
       UpdateMotion();
+      UpdateStepCount();
       if (isBleDiscoveryTimerRunning) {
         if (bleDiscoveryTimer == 0) {
           isBleDiscoveryTimerRunning = false;
@@ -464,6 +471,79 @@ void SystemTask::UpdateMotion() {
                state == SystemTaskState::Running && motionController.ShouldLowerSleep()) {
       GoToSleep();
     }
+  }
+}
+
+uint32_t SystemTask::CurrentDay() {
+  return static_cast<uint32_t>(
+    std::chrono::duration_cast<std::chrono::hours>(dateTimeController.CurrentDateTime().time_since_epoch()).count() / 24);
+}
+
+void SystemTask::LoadStepCount() {
+  lfs_file_t stepCountFile;
+  StepCount stepCountBuffer;
+
+  if (fs.FileOpen(&stepCountFile, "/.system/steps.dat", LFS_O_RDONLY) != LFS_ERR_OK) {
+    return;
+  }
+
+  fs.FileRead(&stepCountFile, reinterpret_cast<uint8_t*>(&stepCountBuffer), sizeof(stepCountBuffer));
+  fs.FileClose(&stepCountFile);
+  if (stepCountBuffer.version != stepCountFormatVersion) {
+    return;
+  }
+
+  savedStepCount = stepCountBuffer;
+}
+
+void SystemTask::SaveStepCount() {
+  lfs_dir systemDir;
+  if (fs.DirOpen("/.system", &systemDir) != LFS_ERR_OK) {
+    fs.DirCreate("/.system");
+  }
+  fs.DirClose(&systemDir);
+  savedStepCount.day = CurrentDay();
+  savedStepCount.steps = motionController.NbSteps();
+  lfs_file_t stepCountFile;
+  if (fs.FileOpen(&stepCountFile, "/.system/steps.dat", LFS_O_WRONLY | LFS_O_CREAT) != LFS_ERR_OK) {
+    return;
+  }
+
+  fs.FileWrite(&stepCountFile, reinterpret_cast<const uint8_t*>(&savedStepCount), sizeof(savedStepCount));
+  fs.FileClose(&stepCountFile);
+  lastStepCountSave = xTaskGetTickCount();
+}
+
+void SystemTask::UpdateStepCount() {
+  const uint32_t today = CurrentDay();
+  if (!stepCountRestored) {
+    if (savedStepCount.day > today) {
+      return;
+    }
+    if (savedStepCount.day == today) {
+      motionController.RestoreSteps(savedStepCount.steps);
+    }
+    stepCountRestored = true;
+  }
+  // Only commit to flash while the screen is off (Sleeping/AOD), so the busy-polling
+  // SPI flash erase/program never runs on SystemTask (priority 1) while the priority-0
+  // DisplayApp is in use; any unsaved steps are written on the next sleep.
+  if ((savedStepCount.day == today && savedStepCount.steps == motionController.NbSteps()) ||
+      xTaskGetTickCount() - lastStepCountSave < stepCountSavePeriod ||
+      (state != SystemTaskState::Sleeping && state != SystemTaskState::AODSleeping) ||
+      bleController.State() == Controllers::Ble::FirmwareUpdateStates::Running) {
+    return;
+  }
+  if (state == SystemTaskState::Sleeping) {
+    spi.Wakeup();
+    spiNorFlash.Wakeup();
+  }
+  SaveStepCount();
+  if (state == SystemTaskState::Sleeping) {
+    if (BootloaderVersion::IsValid()) {
+      spiNorFlash.Sleep();
+    }
+    spi.Sleep();
   }
 }
 

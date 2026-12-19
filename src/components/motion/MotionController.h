@@ -27,6 +27,8 @@ namespace Pinetime {
 
       void AdvanceDay();
 
+      void RestoreSteps(uint32_t steps);
+
       void Update(int16_t x, int16_t y, int16_t z, uint32_t nbSteps);
 
       int16_t X() const {
@@ -77,6 +79,7 @@ namespace Pinetime {
     private:
       Utility::CircularBuffer<uint32_t, stepHistorySize> nbSteps = {0};
       uint32_t currentTripSteps = 0;
+      uint32_t restoredSteps = 0;
 
       void SetSteps(Days day, uint32_t steps) {
         nbSteps[static_cast<std::underlying_type_t<Days>>(day)] = steps;
