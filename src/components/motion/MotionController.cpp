@@ -191,20 +191,23 @@ void MotionController::UpdateActivity(uint32_t dayKey, uint16_t minuteOfDay, uin
   if (minuteOfDay == activityMinute) {
     return;
   }
-  // The previous minute has just ended. Use the step delta seen during it. (A large
-  // clock jump is evaluated as one finished minute; real time advances one minute at a time.)
+  // The previous minute has just ended. The steps since the activity baseline accumulate
+  // across minutes: credit one minute per rollover at most, and advance the baseline by exactly
+  // kActiveMinuteSteps so the surplus carries over into later minutes. A step counter that
+  // dropped below the baseline (reset) credits nothing. (A large clock jump is evaluated as one
+  // finished minute; real time advances one minute at a time.)
   if (steps >= activityStartSteps && (steps - activityStartSteps) >= kActiveMinuteSteps) {
     activeMinutes++;
+    activityStartSteps += kActiveMinuteSteps;
   }
   activityMinute = minuteOfDay;
-  activityStartSteps = steps;
 }
 
 // Restore may happen provisionally right after boot before the clock is set, or once the clock is
 // valid (see SystemTask), so steps counted since boot are already in the sensor counter and in the
 // live step/trip/activity state. Merge instead of overwriting: the saved step count joins the
 // baseline (NbSteps = sensorSteps + baseline) and today's cached count, while activityStartSteps
-// moves by the same saved count so the current minute's step delta ignores the restored steps and
+// moves by the same saved count so the carried step delta ignores the restored steps and
 // only sees motion since boot.
 void MotionController::Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSteps, uint32_t activeMinutes) {
   stepsBaseline += steps;

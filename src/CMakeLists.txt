@@ -884,6 +884,16 @@ if (${CMAKE_BUILD_TYPE} STREQUAL "Debug")
   # add_definitions(-DMYNEWT_VAL_BLE_HS_LOG_LVL=0)
 endif()
 
+# Testing builds (son/combined) keep the logger even in Release, so there is something to read after a hang.
+# Production builds (INFINITIME_SON_BUILD off, Release) still compile it out (sdk_config.h default NRF_LOG_ENABLED 0).
+# Output goes to SEGGER RTT only: it needs an SWD debug probe; there is no BLE log transport.
+if(INFINITIME_SON_BUILD)
+  if(NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
+    add_definitions(-DNRF_LOG_ENABLED=1)
+  endif()
+  add_definitions(-DNRF_LOG_BACKEND_RTT_ENABLED=1)
+endif()
+
 add_subdirectory(displayapp/fonts)
 target_compile_options(infinitime_fonts PUBLIC
         ${COMMON_FLAGS}

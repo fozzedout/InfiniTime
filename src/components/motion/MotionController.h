@@ -30,11 +30,15 @@ namespace Pinetime {
       void Update(int16_t x, int16_t y, int16_t z, uint32_t sensorSteps);
 
 #ifdef INFINITIME_SON_BUILD
-      // Sport watch face: active minutes for today. A minute counts as active when the
-      // step counter increased by at least kActiveMinuteSteps during that minute. Updated
-      // from SystemTask::UpdateMotion() (100 ms, also while a screen is not open) and reset
-      // together with the daily step counter in AdvanceDay()/on a date change.
-      static constexpr uint32_t kActiveMinuteSteps = 60;
+      // Sport watch face: active minutes for today. A minute is credited when the steps
+      // accumulated since the activity baseline reach kActiveMinuteSteps (30 steps/min, a slow
+      // walking pace). The baseline advances by exactly kActiveMinuteSteps per credited minute,
+      // so surplus and sub-threshold steps carry over into later minutes (for example,
+      // 12 + 12 + 12 steps over three minutes earns one active minute). At most one active
+      // minute is credited per clock-minute rollover, so active minutes never outrun elapsed
+      // minutes. Updated from SystemTask::UpdateMotion() (100 ms, also while a screen is not
+      // open) and reset together with the daily step counter in AdvanceDay()/on a date change.
+      static constexpr uint32_t kActiveMinuteSteps = 30;
       uint32_t ActiveMinutes() const {
         return activeMinutes;
       }

@@ -324,7 +324,9 @@ void SystemTask::Work() {
               persistStore.SetU32(Controllers::PersistStore::RecordId::Steps, motionController.NbSteps());
               persistStore.SetU32(Controllers::PersistStore::RecordId::TripSteps, motionController.GetTripSteps());
               persistStore.SetU32(Controllers::PersistStore::RecordId::ActiveMinutes, motionController.ActiveMinutes());
-              PersistCommit(xTaskGetTickCount());
+              // Last save before the reset; the device is Running here, which is safe
+              // because FS calls are serialised by the FS mutex.
+              PersistCommit(xTaskGetTickCount(), true);
             }
 #endif
             NVIC_SystemReset();
@@ -698,11 +700,15 @@ uint32_t SystemTask::TodayKey() {
   return static_cast<uint32_t>(dateTimeController.Year()) * 372u + static_cast<uint32_t>(dateTimeController.DayOfYear());
 }
 
-void SystemTask::PersistCommit(TickType_t now) {
+void SystemTask::PersistCommit(TickType_t now, bool force) {
   if (persistFirmwareUpdate || persistFileTransfer) {
     return;
   }
-  if (state == SystemTaskState::GoingToSleep) {
+  // Like the PowerLog writer, the store is only committed while the screen is off
+  // (Sleeping/AOD), so the busy-polling SPI flash erase/program never runs on SystemTask
+  // (priority 1) while the priority-0 DisplayApp is in use; the store stays dirty in RAM
+  // and is committed at the next sleep.
+  if (!force && state != SystemTaskState::Sleeping && state != SystemTaskState::AODSleeping) {
     return;
   }
   if (!persistStore.CommitDue(now)) {

@@ -186,7 +186,7 @@ namespace Pinetime {
       uint32_t persistProvisionalTrip = 0;
       bool persistFirmwareUpdate = false;
       bool persistFileTransfer = false;
-      void PersistCommit(TickType_t now);
+      void PersistCommit(TickType_t now, bool force = false);
 #endif
 
       void GoToRunning();
