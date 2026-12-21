@@ -9,6 +9,7 @@
 #include "components/heartrate/HeartRateController.h"
 #include "components/motion/MotionController.h"
 #include "components/motor/MotorController.h"
+#include "components/settings/Settings.h"
 #include "systemtask/Messages.h"
 #include "systemtask/SystemTask.h"
 
@@ -51,8 +52,28 @@ namespace {
   constexpr uint8_t kBattTight = 15;         // 10..14 % uses the shorter cap
   constexpr uint8_t kBattLabelWarning = 15;  // battery label turns red below this
 
+  // Everyday band bar geometry (x = 20..220, bpm range 60..200).
+  constexpr int32_t kBarX = 20;
+  constexpr int32_t kBarWidth = 200;
+  constexpr int32_t kBarMinBpm = 60;
+  constexpr int32_t kBarMaxBpm = 200;
+
   inline uint32_t Elapsed(uint32_t now, uint32_t since) {
     return now - since;
+  }
+
+  int32_t BpmToBarX(uint8_t bpm) {
+    constexpr int32_t span = kBarMaxBpm - kBarMinBpm;
+    int32_t clamped = static_cast<int32_t>(bpm);
+    if (clamped < kBarMinBpm) {
+      clamped = kBarMinBpm;
+    }
+    if (clamped > kBarMaxBpm) {
+      clamped = kBarMaxBpm;
+    }
+    const int32_t offset = (clamped - kBarMinBpm) * kBarWidth;
+    // Round to the nearest pixel: 120, 140, 190 -> 106, 134, 206.
+    return kBarX + (offset + span / 2) / span;
   }
 }
 
@@ -61,15 +82,21 @@ WatchFaceEngine::WatchFaceEngine(Controllers::DateTime& dateTimeController,
                                  Controllers::HeartRateController& heartRateController,
                                  Controllers::MotionController& motionController,
                                  Controllers::MotorController& motorController,
+                                 Controllers::Settings& settingsController,
                                  System::SystemTask& systemTask)
   : dateTimeController {dateTimeController},
     batteryController {batteryController},
     heartRateController {heartRateController},
     motionController {motionController},
     motorController {motorController},
+    settingsController {settingsController},
     systemTask {systemTask},
     wakeLock {systemTask} {
   active = this;
+
+  warmUp = settingsController.GetHrWarmUp();
+  workUp = settingsController.GetHrWorkUp();
+  redUp = settingsController.GetHrRedUp();
 
   // ---- EVERYDAY ----
   // Step count, top middle: the only label on this face that can hold 5 digits.
@@ -138,10 +165,7 @@ WatchFaceEngine::WatchFaceEngine(Controllers::DateTime& dateTimeController,
   tick120 = ticks[0];
   tick140 = ticks[1];
   tick190 = ticks[2];
-  // x = 20 + (bpm - 60) * 200 / 140 for bpm = 120, 140, 190 -> 106, 134, 206
-  lv_obj_set_x(tick120, 106);
-  lv_obj_set_x(tick140, 134);
-  lv_obj_set_x(tick190, 206);
+  UpdateTicks();
 
   // ---- PRIME ---- Created once, only hidden/shown. Nothing is created or deleted per tick.
   labelPrimeHr = lv_label_create(lv_scr_act(), nullptr);
@@ -196,6 +220,8 @@ WatchFaceEngine::~WatchFaceEngine() {
   lv_obj_clean(lv_scr_act());
   snapshotState = "gone";
   snapshotBand = "none";
+  snapshotEditing = false;
+  snapshotEditTarget = "none";
   if (active == this) {
     active = nullptr;
   }
@@ -296,7 +322,10 @@ void WatchFaceEngine::RefreshPrime(uint32_t now) {
     return;
   }
 
-  if (elapsedMs >= capMs) {
+  if (editing && Elapsed(now, lastEditInput) >= kEditIdleMs) {
+    LeaveEdit(true);
+  }
+  if (state == State::Prime && elapsedMs >= capMs) {
     ExitPrime(now, ExitReason::Time);
   }
 }
@@ -408,16 +437,16 @@ void WatchFaceEngine::UpdateBands(uint32_t now, uint8_t bpm) {
   }
 }
 
-WatchFaceEngine::Band WatchFaceEngine::NextBand(Band current, uint8_t bpm) {
+WatchFaceEngine::Band WatchFaceEngine::NextBand(Band current, uint8_t bpm) const {
   // No previous band: snap to where the reading is, with no hysteresis and no dwell.
   if (current == Band::NoData) {
-    if (bpm >= kRedUp) {
+    if (bpm >= redUp) {
       return Band::Red;
     }
-    if (bpm >= kWorkUp) {
+    if (bpm >= workUp) {
       return Band::Work;
     }
-    if (bpm >= kWarmUp) {
+    if (bpm >= warmUp) {
       return Band::Warm;
     }
     return Band::Cold;
@@ -426,23 +455,23 @@ WatchFaceEngine::Band WatchFaceEngine::NextBand(Band current, uint8_t bpm) {
   Band next = current;
   // Rising edges use the upper threshold. Sequential (not else-if), so one reading can climb
   // several bands at once, e.g. COLD straight to RED when a hard effort starts.
-  if (next == Band::Cold && bpm >= kWarmUp) {
+  if (next == Band::Cold && bpm >= warmUp) {
     next = Band::Warm;
   }
-  if (next == Band::Warm && bpm >= kWorkUp) {
+  if (next == Band::Warm && bpm >= workUp) {
     next = Band::Work;
   }
-  if (next == Band::Work && bpm >= kRedUp) {
+  if (next == Band::Work && bpm >= redUp) {
     next = Band::Red;
   }
   // ... falling edges use the lower one (hysteresis).
-  if (next == Band::Red && bpm < kRedDown) {
+  if (next == Band::Red && bpm < static_cast<uint8_t>(redUp - kHysteresis)) {
     next = Band::Work;
   }
-  if (next == Band::Work && bpm < kWorkDown) {
+  if (next == Band::Work && bpm < static_cast<uint8_t>(workUp - kHysteresis)) {
     next = Band::Warm;
   }
-  if (next == Band::Warm && bpm < kWarmDown) {
+  if (next == Band::Warm && bpm < static_cast<uint8_t>(warmUp - kHysteresis)) {
     next = Band::Cold;
   }
   return next;
@@ -457,7 +486,7 @@ void WatchFaceEngine::SnapBand(uint32_t now, uint8_t bpm) {
   }
 }
 
-void WatchFaceEngine::CommitBand(uint32_t now, Band newBand) {
+void WatchFaceEngine::CommitBand(uint32_t now, Band newBand, bool buzz) {
   const auto oldIndex = static_cast<uint8_t>(band);
   const auto newIndex = static_cast<uint8_t>(newBand);
   band = newBand;
@@ -469,7 +498,7 @@ void WatchFaceEngine::CommitBand(uint32_t now, Band newBand) {
     ApplyEverydayColours();
   }
 
-  if (state != State::Prime) {
+  if (!buzz || state != State::Prime) {
     return;
   }
   // ONE buzz on arrival in the target band, TWO on arrival in REDLINE. Nothing when leaving a
@@ -481,6 +510,123 @@ void WatchFaceEngine::CommitBand(uint32_t now, Band newBand) {
       Buzz(2, kBuzzEnterRedMs, kBuzzEnterRedGapMs, now);
     }
   }
+}
+
+void WatchFaceEngine::SnapBandForThresholds(uint32_t now) {
+  if (!hrLocked || lostActive || band == Band::NoData) {
+    return;
+  }
+  const Band next = NextBand(Band::NoData, currentBpm);
+  pendingBand = next;
+  pendingSince = now;
+  if (next != band) {
+    CommitBand(now, next, false);
+  }
+}
+
+void WatchFaceEngine::EnterEdit(uint32_t now) {
+  editing = true;
+  editTarget = EditTarget::Work;
+  editDirty = false;
+  lastEditInput = now;
+  PaintPrime();
+}
+
+void WatchFaceEngine::LeaveEdit(bool save) {
+  if (!editing) {
+    return;
+  }
+  editing = false;
+  editTarget = EditTarget::None;
+  if (save && editDirty) {
+    settingsController.SetHrWarmUp(warmUp);
+    settingsController.SetHrWorkUp(workUp);
+    settingsController.SetHrRedUp(redUp);
+    settingsController.SaveSettings();
+  }
+  editDirty = false;
+  paintedBpm = 0xFFU;
+  if (state == State::Prime) {
+    PaintPrime();
+  }
+}
+
+void WatchFaceEngine::CycleEditTarget() {
+  switch (editTarget) {
+    case EditTarget::Work:
+      editTarget = EditTarget::Red;
+      break;
+    case EditTarget::Red:
+      editTarget = EditTarget::Warm;
+      break;
+    case EditTarget::Warm:
+    default:
+      editTarget = EditTarget::Work;
+      break;
+  }
+}
+
+void WatchFaceEngine::AdjustEditTarget(int8_t delta, uint32_t now) {
+  int16_t current = 0;
+  int16_t minValue = 0;
+  int16_t maxValue = 0;
+  switch (editTarget) {
+    case EditTarget::Warm:
+      current = warmUp;
+      minValue = kMinWarmUp;
+      maxValue = workUp - kMinBandGap;
+      if (maxValue > kMaxWarmUp) {
+        maxValue = kMaxWarmUp;
+      }
+      break;
+    case EditTarget::Work:
+      current = workUp;
+      minValue = warmUp + kMinBandGap;
+      maxValue = redUp - kMinBandGap;
+      break;
+    case EditTarget::Red:
+      current = redUp;
+      minValue = workUp + kMinBandGap;
+      maxValue = kMaxRedUp;
+      break;
+    case EditTarget::None:
+      return;
+  }
+  int16_t next = current + delta;
+  if (next < minValue) {
+    next = minValue;
+  }
+  if (next > maxValue) {
+    next = maxValue;
+  }
+  if (next == current) {
+    return;
+  }
+  switch (editTarget) {
+    case EditTarget::Warm:
+      warmUp = static_cast<uint8_t>(next);
+      break;
+    case EditTarget::Work:
+      workUp = static_cast<uint8_t>(next);
+      break;
+    case EditTarget::Red:
+      redUp = static_cast<uint8_t>(next);
+      break;
+    case EditTarget::None:
+      break;
+  }
+  editDirty = true;
+  UpdateTicks();
+  SnapBandForThresholds(now);
+  PaintPrime();
+}
+
+void WatchFaceEngine::UpdateTicks() {
+  // The old warm tick sat at x=106 (bpm 120), the mid-point of the 118/123 hysteresis pair;
+  // keep that default position with warmUp - 3 (default 123 - 3 = 120 -> x=106).
+  lv_obj_set_x(tick120, BpmToBarX(static_cast<uint8_t>(warmUp - 3)));
+  lv_obj_set_x(tick140, BpmToBarX(workUp));
+  lv_obj_set_x(tick190, BpmToBarX(redUp));
 }
 
 void WatchFaceEngine::ApplyEverydayColours() {
@@ -521,6 +667,33 @@ void WatchFaceEngine::PaintPrime() {
   lv_obj_set_style_local_text_color(labelBand, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, text);
   lv_obj_set_style_local_text_color(labelLeft, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, text);
 
+  if (editing) {
+    const char* editText = EditTargetName(editTarget);
+    if (editText != paintedBandText) {
+      paintedBandText = editText;
+      lv_label_set_text_static(labelBand, editText);
+    }
+    uint8_t value = 0;
+    switch (editTarget) {
+      case EditTarget::Warm:
+        value = warmUp;
+        break;
+      case EditTarget::Work:
+        value = workUp;
+        break;
+      case EditTarget::Red:
+        value = redUp;
+        break;
+      case EditTarget::None:
+        break;
+    }
+    if (value != paintedBpm) {
+      paintedBpm = value;
+      lv_label_set_text_fmt(labelPrimeHr, "%d", static_cast<int>(value));
+    }
+    return;
+  }
+
   if (bandText != paintedBandText) {
     paintedBandText = bandText;
     lv_label_set_text_static(labelBand, bandText);
@@ -530,6 +703,9 @@ void WatchFaceEngine::PaintPrime() {
 
 // Only the digits; no background or style work (they change once per second at most).
 void WatchFaceEngine::PaintPrimeDigits(uint8_t bpm) {
+  if (editing) {
+    return;
+  }
   if (bpm == paintedBpm) {
     return;
   }
@@ -605,6 +781,9 @@ void WatchFaceEngine::EnterPrime(uint32_t now, uint32_t capSeconds) {
   state = State::Prime;
   primeStart = now;
   primeCapS = capSeconds;
+  editing = false;
+  editTarget = EditTarget::None;
+  editDirty = false;
 
   hrLocked = false;
   lostActive = false;
@@ -649,6 +828,7 @@ void WatchFaceEngine::EnterPrime(uint32_t now, uint32_t capSeconds) {
 
 void WatchFaceEngine::ExitPrime(uint32_t now, ExitReason reason) {
   exitReason = reason;
+  LeaveEdit(true);
   if (wakeLockHeld) {
     wakeLock.Release();
     wakeLockHeld = false;
@@ -737,10 +917,41 @@ bool WatchFaceEngine::OnButtonPushed() {
   return false;
 }
 
-bool WatchFaceEngine::OnTouchEvent(TouchEvents /*event*/) {
+bool WatchFaceEngine::OnTouchEvent(TouchEvents event) {
   // Swallow every gesture in PRIME: a stray tap must not sleep the screen or open a screen.
-  // EVERYDAY keeps the stock behaviour.
-  return state == State::Prime;
+  // EVERYDAY keeps the stock behaviour. Long tap toggles EDIT; inside EDIT tap/swipes adjust
+  // the selected threshold, while outside EDIT they still do nothing.
+  if (state != State::Prime) {
+    return false;
+  }
+  const uint32_t now = lv_tick_get();
+  if (event == TouchEvents::LongTap) {
+    if (editing) {
+      LeaveEdit(true);
+    } else {
+      EnterEdit(now);
+    }
+    return true;
+  }
+  if (!editing) {
+    return true;
+  }
+  lastEditInput = now;
+  switch (event) {
+    case TouchEvents::Tap:
+      CycleEditTarget();
+      PaintPrime();
+      break;
+    case TouchEvents::SwipeUp:
+      AdjustEditTarget(1, now);
+      break;
+    case TouchEvents::SwipeDown:
+      AdjustEditTarget(-1, now);
+      break;
+    default:
+      break;
+  }
+  return true;
 }
 
 void WatchFaceEngine::ShowEverydayObjects(bool show) {
@@ -860,6 +1071,11 @@ void WatchFaceEngine::PublishSnapshot(uint32_t now) {
   }
   snapshotBpm = heartRateController.HeartRate();
   snapshotExit = ExitReasonName(exitReason);
+  snapshotEditing = editing;
+  snapshotWarmUp = warmUp;
+  snapshotWorkUp = workUp;
+  snapshotRedUp = redUp;
+  snapshotEditTarget = EditTargetKey(editTarget);
 }
 
 WatchFaceEngine::Snapshot WatchFaceEngine::GetSnapshot() {
@@ -868,6 +1084,7 @@ WatchFaceEngine::Snapshot WatchFaceEngine::GetSnapshot() {
     s.state = "gone";
     s.band = "none";
     s.exitReason = "none";
+    s.editTarget = "none";
     return s;
   }
   s.state = active->snapshotState;
@@ -876,6 +1093,11 @@ WatchFaceEngine::Snapshot WatchFaceEngine::GetSnapshot() {
   s.remainingS = active->snapshotRemaining;
   s.bpm = active->snapshotBpm;
   s.wakeLockHeld = active->wakeLockHeld;
+  s.editing = active->snapshotEditing;
+  s.warmUp = active->snapshotWarmUp;
+  s.workUp = active->snapshotWorkUp;
+  s.redUp = active->snapshotRedUp;
+  s.editTarget = active->snapshotEditTarget;
   return s;
 }
 
@@ -918,6 +1140,34 @@ const char* WatchFaceEngine::BandName(Band value) {
       break;
   }
   return "WAIT";
+}
+
+const char* WatchFaceEngine::EditTargetName(EditTarget target) {
+  switch (target) {
+    case EditTarget::Warm:
+      return "SET WARM";
+    case EditTarget::Work:
+      return "SET WORK";
+    case EditTarget::Red:
+      return "SET RED";
+    case EditTarget::None:
+      break;
+  }
+  return "none";
+}
+
+const char* WatchFaceEngine::EditTargetKey(EditTarget target) {
+  switch (target) {
+    case EditTarget::Warm:
+      return "warm";
+    case EditTarget::Work:
+      return "work";
+    case EditTarget::Red:
+      return "red";
+    case EditTarget::None:
+      break;
+  }
+  return "none";
 }
 
 const char* WatchFaceEngine::ExitReasonName(ExitReason reason) {

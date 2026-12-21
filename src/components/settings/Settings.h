@@ -42,6 +42,26 @@ namespace Pinetime {
       enum class PrideFlag : uint8_t { Gay, Trans, Bi, Lesbian, Nonbinary, Ace, Aro, AroAce, Pan };
       enum class DfuAndFsMode : uint8_t { Disabled, Enabled, EnabledTillReboot };
 
+#ifdef INFINITIME_SON_BUILD
+      // Engine face HR band upper edges in bpm. Lower edges are derived as upper - 5.
+      static constexpr uint8_t hrDefaultWarmUp = 123;
+      static constexpr uint8_t hrDefaultWorkUp = 140;
+      // REDLINE 190/185 is an UNVERIFIED PLACEHOLDER: his true maximum heart rate has never
+      // been measured. Do not treat it as a training zone. It is visual only (plus the two
+      // buzzes on arrival) and never makes a sound or a repeated buzz.
+      static constexpr uint8_t hrDefaultRedUp = 190;
+      static constexpr uint8_t hrHysteresis = 5;
+      static constexpr uint8_t hrMinWarmUp = 90;
+      static constexpr uint8_t hrMaxWarmUp = 200;
+      static constexpr uint8_t hrMinBandGap = 10;
+      static constexpr uint8_t hrMaxRedUp = 220;
+
+      static constexpr bool HrThresholdsValid(uint8_t warm, uint8_t work, uint8_t red) {
+        return warm >= hrMinWarmUp && warm <= hrMaxWarmUp && work >= warm + hrMinBandGap &&
+               red >= work + hrMinBandGap && red <= hrMaxRedUp;
+      }
+#endif
+
       struct PineTimeStyle {
         Colors ColorTime = Colors::Teal;
         Colors ColorBar = Colors::Teal;
@@ -351,10 +371,51 @@ namespace Pinetime {
         settings.heartRateBackgroundPeriod = newIntervalInSeconds.value();
       }
 
+#ifdef INFINITIME_SON_BUILD
+      uint8_t GetHrWarmUp() const {
+        return settings.hrWarmUp;
+      }
+
+      void SetHrWarmUp(uint8_t value) {
+        if (value != settings.hrWarmUp) {
+          settingsChanged = true;
+          settings.hrWarmUp = value;
+        }
+      }
+
+      uint8_t GetHrWorkUp() const {
+        return settings.hrWorkUp;
+      }
+
+      void SetHrWorkUp(uint8_t value) {
+        if (value != settings.hrWorkUp) {
+          settingsChanged = true;
+          settings.hrWorkUp = value;
+        }
+      }
+
+      uint8_t GetHrRedUp() const {
+        return settings.hrRedUp;
+      }
+
+      void SetHrRedUp(uint8_t value) {
+        if (value != settings.hrRedUp) {
+          settingsChanged = true;
+          settings.hrRedUp = value;
+        }
+      }
+#endif
+
     private:
       Pinetime::Controllers::FS& fs;
 
+#ifdef INFINITIME_SON_BUILD
+      // The son layout has extra HR threshold fields, so an old son settings file is ignored
+      // (defaults load) rather than misread. The stock build stays byte-identical.
+      static constexpr uint32_t settingsVersion = 0x000b;
+#else
       static constexpr uint32_t settingsVersion = 0x000a;
+#endif
 
       struct SettingsData {
         uint32_t version = settingsVersion;
@@ -397,6 +458,12 @@ namespace Pinetime {
 #else
         uint16_t heartRateBackgroundPeriod = std::numeric_limits<uint16_t>::max(); // Disabled by default
 #endif
+#ifdef INFINITIME_SON_BUILD
+        // Engine face HR band upper edges in bpm. Lower edges are derived as upper - 5.
+        uint8_t hrWarmUp = hrDefaultWarmUp;
+        uint8_t hrWorkUp = hrDefaultWorkUp;
+        uint8_t hrRedUp = hrDefaultRedUp;
+#endif
       };
 
       SettingsData settings;
@@ -414,5 +481,9 @@ namespace Pinetime {
       void LoadSettingsFromFile();
       void SaveSettingsToFile();
     };
+
+#ifdef INFINITIME_SON_BUILD
+    static_assert(Settings::HrThresholdsValid(Settings::hrDefaultWarmUp, Settings::hrDefaultWorkUp, Settings::hrDefaultRedUp));
+#endif
   }
 }

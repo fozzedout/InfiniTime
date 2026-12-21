@@ -33,6 +33,13 @@ void Settings::LoadSettingsFromFile() {
   fs.FileClose(&settingsFile);
   if (bufferSettings.version == settingsVersion) {
     settings = bufferSettings;
+#if defined(INFINITIME_SON_BUILD)
+    if (!HrThresholdsValid(settings.hrWarmUp, settings.hrWorkUp, settings.hrRedUp)) {
+      settings.hrWarmUp = hrDefaultWarmUp;
+      settings.hrWorkUp = hrDefaultWorkUp;
+      settings.hrRedUp = hrDefaultRedUp;
+    }
+#endif
   }
 }
 

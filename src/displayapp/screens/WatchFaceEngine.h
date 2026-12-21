@@ -7,6 +7,12 @@
 //  * PRIME: long press on the clock holds the screen on (WakeLock) for a short, capped
 //    pre-race window with a big band-coloured HR readout and a countdown.
 //
+// PRIME also has an EDIT sub-mode (long tap toggles it): Tap cycles the target
+// WORK -> RED -> WARM -> WORK, SwipeUp/SwipeDown change the selected threshold by 1 bpm
+// (clamped to the band constraints), and a second long tap or 10 s without a touch leaves
+// EDIT and saves the thresholds to flash. The band snaps immediately to the new thresholds
+// without buzzing.
+//
 // Nothing in this file is compiled unless INFINITIME_SON_BUILD is defined (the source file is
 // gated in src/CMakeLists.txt), so the stock build keeps its exact binary.
 
@@ -15,6 +21,7 @@
 #include <cstdint>
 #include <FreeRTOS.h>
 #include "displayapp/screens/Screen.h"
+#include "components/settings/Settings.h"
 #include "systemtask/WakeLock.h"
 #include "utility/DirtyValue.h"
 
@@ -25,6 +32,7 @@ namespace Pinetime {
     class HeartRateController;
     class MotionController;
     class MotorController;
+    class Settings;
   }
 
   namespace System {
@@ -37,18 +45,23 @@ namespace Pinetime {
       class WatchFaceEngine : public Screen {
       public:
         // HR band edges in bpm. Each edge needs >= 5 bpm of hysteresis because one PPG FFT bin
-        // is 9.375 bpm and the averaged reading jitters by about +-5 bpm.
-        static constexpr uint8_t kWarmUp = 123;
-        static constexpr uint8_t kWarmDown = 118;
-        static constexpr uint8_t kWorkUp = 140;
-        static constexpr uint8_t kWorkDown = 135;
+        // is 9.375 bpm and the averaged reading jitters by about +-5 bpm. Thresholds are
+        // editable in PRIME and persisted in Settings; the lower edge is always upper - 5.
+        static constexpr uint8_t kHysteresis = Controllers::Settings::hrHysteresis;
+        static constexpr uint8_t kMinWarmUp = Controllers::Settings::hrMinWarmUp;
+        static constexpr uint8_t kMaxWarmUp = Controllers::Settings::hrMaxWarmUp;
+        static constexpr uint8_t kMinBandGap = Controllers::Settings::hrMinBandGap;
+        static constexpr uint8_t kMaxRedUp = Controllers::Settings::hrMaxRedUp;
         // REDLINE 190/185 is an UNVERIFIED PLACEHOLDER: his true maximum heart rate has never
         // been measured. Do not treat it as a training zone. It is visual only (plus the two
         // buzzes on arrival) and never makes a sound or a repeated buzz.
-        static constexpr uint8_t kRedUp = 190;
-        static constexpr uint8_t kRedDown = 185;
+        static constexpr uint8_t kDefaultWarmUp = Controllers::Settings::hrDefaultWarmUp;
+        static constexpr uint8_t kDefaultWorkUp = Controllers::Settings::hrDefaultWorkUp;
+        static constexpr uint8_t kDefaultRedUp = Controllers::Settings::hrDefaultRedUp;
         // A band change only commits after the new band has held this long.
         static constexpr uint32_t kDwellMs = 4000;
+        // EDIT leaves itself (and saves) after this long without a touch.
+        static constexpr uint32_t kEditIdleMs = 10000;
 
         // PRIME timings.
         static constexpr uint32_t kArmingMs = 500;   // one forced battery measurement before deciding
@@ -77,6 +90,7 @@ namespace Pinetime {
                         Controllers::HeartRateController& heartRateController,
                         Controllers::MotionController& motionController,
                         Controllers::MotorController& motorController,
+                        Controllers::Settings& settingsController,
                         System::SystemTask& systemTask);
         ~WatchFaceEngine() override;
 
@@ -86,7 +100,7 @@ namespace Pinetime {
         bool OnTouchEvent(TouchEvents event) override;
 
         // Read-only view of the face for the simulator harness (state/band/exit reason are
-        // asserted by scripts instead of by screenshots). Costs 12 bytes of RAM.
+        // asserted by scripts instead of by screenshots). Costs 25 bytes of snapshot state.
         struct Snapshot {
           const char* state;
           const char* band;
@@ -94,6 +108,11 @@ namespace Pinetime {
           uint32_t remainingS;
           uint8_t bpm;
           bool wakeLockHeld;
+          bool editing;
+          uint8_t warmUp;
+          uint8_t workUp;
+          uint8_t redUp;
+          const char* editTarget;
         };
         static Snapshot GetSnapshot();
 
@@ -118,6 +137,8 @@ namespace Pinetime {
           User,
         };
 
+        enum class EditTarget : uint8_t { None = 0, Warm, Work, Red };
+
         void RefreshEveryday(uint32_t now);
         void RefreshPrime(uint32_t now);
         void OnArmingElapsed(uint32_t now);
@@ -130,11 +151,17 @@ namespace Pinetime {
         void UpdateHeartRate(uint32_t now); // PRIME only: LOST bookkeeping + readout
         void UpdateBands(uint32_t now, uint8_t bpm);
         void SnapBand(uint32_t now, uint8_t bpm);
-        void CommitBand(uint32_t now, Band newBand);
+        void CommitBand(uint32_t now, Band newBand, bool buzz = true);
+        void SnapBandForThresholds(uint32_t now);
         void UpdateMotion(uint32_t now);
         void UpdateBattery(uint32_t now);
         void RequestBatteryRead(uint32_t now);
 
+        void EnterEdit(uint32_t now);
+        void LeaveEdit(bool save);
+        void CycleEditTarget();
+        void AdjustEditTarget(int8_t delta, uint32_t now);
+        void UpdateTicks();
         void ApplyEverydayColours();
         void PaintPrime();
         void PaintPrimeDigits(uint8_t bpm);
@@ -147,10 +174,12 @@ namespace Pinetime {
         void OnOneShot();
 
         static void OneShotCallback(lv_task_t* task);
-        static Band NextBand(Band current, uint8_t bpm);
+        Band NextBand(Band current, uint8_t bpm) const;
         static lv_color_t BandColour(Band band);
         static const char* BandName(Band band);
         static const char* ExitReasonName(ExitReason reason);
+        static const char* EditTargetName(EditTarget target);
+        static const char* EditTargetKey(EditTarget target);
         static lv_color_t PrimeTextColour(Band band);
         static bool ValidBpm(uint8_t bpm);
         void PublishSnapshot(uint32_t now);
@@ -160,6 +189,7 @@ namespace Pinetime {
         Controllers::HeartRateController& heartRateController;
         Controllers::MotionController& motionController;
         Controllers::MotorController& motorController;
+        Controllers::Settings& settingsController;
         System::SystemTask& systemTask;
 
         System::WakeLock wakeLock;
@@ -211,6 +241,15 @@ namespace Pinetime {
         uint8_t currentBpm = 0;
         const char* paintedBandText = nullptr;
 
+        // Editable HR band thresholds (bpm), loaded from Settings.
+        uint8_t warmUp = kDefaultWarmUp;
+        uint8_t workUp = kDefaultWorkUp;
+        uint8_t redUp = kDefaultRedUp;
+        bool editing = false;
+        EditTarget editTarget = EditTarget::None;
+        bool editDirty = false;
+        uint32_t lastEditInput = 0;
+
         // Motion
         int16_t prevX = 0;
         int16_t prevY = 0;
@@ -236,6 +275,11 @@ namespace Pinetime {
         const char* snapshotExit = "none";
         uint32_t snapshotRemaining = 0;
         uint8_t snapshotBpm = 0;
+        bool snapshotEditing = false;
+        uint8_t snapshotWarmUp = kDefaultWarmUp;
+        uint8_t snapshotWorkUp = kDefaultWorkUp;
+        uint8_t snapshotRedUp = kDefaultRedUp;
+        const char* snapshotEditTarget = "none";
 
         static WatchFaceEngine* active;
       };
@@ -252,6 +296,7 @@ namespace Pinetime {
                                             controllers.heartRateController,
                                             controllers.motionController,
                                             controllers.motorController,
+                                            controllers.settingsController,
                                             *controllers.systemTask);
       };
 
