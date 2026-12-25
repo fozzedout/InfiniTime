@@ -98,6 +98,7 @@ namespace Pinetime {
         bool OnButtonPushed() override;
         bool OnButtonLongerPressed() override;
         bool OnTouchEvent(TouchEvents event) override;
+        HeartRateView GetHeartRateView() const override;
 
         // Read-only view of the face for the simulator harness (state/band/exit reason are
         // asserted by scripts instead of by screenshots). Costs 25 bytes of snapshot state.

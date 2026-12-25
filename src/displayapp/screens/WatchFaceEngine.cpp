@@ -1101,6 +1101,15 @@ WatchFaceEngine::Snapshot WatchFaceEngine::GetSnapshot() {
   return s;
 }
 
+Screen::HeartRateView WatchFaceEngine::GetHeartRateView() const {
+  if (state != State::Everyday || heartRateController.State() == HrStates::Stopped) {
+    return HeartRateView::None;
+  }
+  const uint8_t bpm = heartRateController.HeartRate();
+  const bool valid = heartRateController.State() == HrStates::Running && ValidBpm(bpm);
+  return valid ? HeartRateView::Shown : HeartRateView::Waiting;
+}
+
 bool WatchFaceEngine::ValidBpm(uint8_t bpm) {
   return bpm >= 30 && bpm <= 230;
 }

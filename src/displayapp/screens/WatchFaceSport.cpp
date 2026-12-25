@@ -385,6 +385,16 @@ void WatchFaceSport::UpdateStatusTile() {
   }
 }
 
+Screen::HeartRateView WatchFaceSport::GetHeartRateView() const {
+  if (heartRateController.State() == Controllers::HeartRateController::States::Stopped) {
+    return HeartRateView::None;
+  }
+  const uint8_t bpm = heartRateController.HeartRate();
+  const bool valid = heartRateController.State() == Controllers::HeartRateController::States::Running && bpm >= kHrValidMin &&
+                     bpm <= kHrValidMax;
+  return valid ? HeartRateView::Shown : HeartRateView::Waiting;
+}
+
 void WatchFaceSport::UpdateHeartRateTile() {
   const uint8_t bpm = heartRateController.HeartRate();
   const bool valid = heartRateController.State() == Controllers::HeartRateController::States::Running && bpm >= kHrValidMin &&

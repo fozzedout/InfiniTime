@@ -73,6 +73,15 @@ namespace {
     auto* dispApp = static_cast<DisplayApp*>(pvTimerGetTimerID(xTimer));
     dispApp->PushMessage(Display::Messages::TimerDone);
   }
+
+#ifdef INFINITIME_SON_BUILD
+  // The 30 s measurement limit in HeartRateTask.cpp, plus a second because the sensor starts slightly after the screen.
+  constexpr TickType_t heartRateWaitLimit = pdMS_TO_TICKS(31 * 1000);
+  // Time to read a reading once it has landed.
+  constexpr TickType_t heartRateReadTime = pdMS_TO_TICKS(30 * 1000);
+  // Total, from the wake or the start of the measurement.
+  constexpr TickType_t heartRateHoldLimit = pdMS_TO_TICKS(60 * 1000);
+#endif
 }
 
 DisplayApp::DisplayApp(Drivers::St7789& lcd,
@@ -167,8 +176,40 @@ void DisplayApp::Init() {
 #ifdef INFINITIME_SON_BUILD
   // The screen counts as "on" from boot, so a press during the first 2 s is ignored too.
   wakeTick = xTaskGetTickCount();
+  RestartHeartRateHold();
 #endif
 }
+
+#ifdef INFINITIME_SON_BUILD
+void DisplayApp::RestartHeartRateHold() {
+  heartRateHoldStart = xTaskGetTickCount();
+  heartRateWasWaiting = false;
+  heartRateLanded = false;
+}
+
+bool DisplayApp::HoldScreenForHeartRate() {
+  const auto view = currentScreen->GetHeartRateView();
+  if (view == Screens::Screen::HeartRateView::None) {
+    RestartHeartRateHold();
+    return false;
+  }
+  const TickType_t now = xTaskGetTickCount();
+  if (view == Screens::Screen::HeartRateView::Waiting) {
+    heartRateWasWaiting = true;
+  } else if (heartRateWasWaiting) {
+    heartRateWasWaiting = false;
+    heartRateLanded = true;
+    heartRateLandedTick = now;
+  }
+  const TickType_t elapsed = now - heartRateHoldStart;
+  if (elapsed >= heartRateHoldLimit) {
+    return false;
+  }
+  // A brief dropout does not cut short the time to read the last reading.
+  const bool reading = heartRateLanded && now - heartRateLandedTick < heartRateReadTime;
+  return reading || (view == Screens::Screen::HeartRateView::Waiting && elapsed < heartRateWaitLimit);
+}
+#endif
 
 TickType_t DisplayApp::CalculateSleepTime() {
   // Calculates how many system ticks DisplayApp should sleep before rendering the next AOD frame
@@ -263,13 +304,20 @@ void DisplayApp::Refresh() {
         }
       }
       break;
-    case States::Running:
+    case States::Running: {
       if (!currentScreen->IsRunning()) {
         LoadPreviousScreen();
       }
       queueTimeout = lv_task_handler();
 
-      if (!systemTask->IsSleepDisabled() && IsPastDimTime()) {
+#ifdef INFINITIME_SON_BUILD
+      // Evaluated every pass so the waiting -> landed transition is not short-circuited away.
+      const bool holdForHeartRate = HoldScreenForHeartRate();
+#else
+      const bool holdForHeartRate = false;
+#endif
+
+      if (!systemTask->IsSleepDisabled() && !holdForHeartRate && IsPastDimTime()) {
         if (!isDimmed) {
           isDimmed = true;
           brightnessController.Set(Controllers::BrightnessController::Levels::Low);
@@ -293,7 +341,7 @@ void DisplayApp::Refresh() {
         isDimmed = false;
         ApplyBrightness();
       }
-      break;
+    } break;
     default:
       queueTimeout = portMAX_DELAY;
       break;
@@ -370,6 +418,7 @@ void DisplayApp::Refresh() {
         state = States::Running;
 #ifdef INFINITIME_SON_BUILD
         wakeTick = xTaskGetTickCount();
+        RestartHeartRateHold();
 #endif
         break;
       case Messages::UpdateBleConnection:
@@ -540,6 +589,9 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
   motorController.StopRinging();
 
   currentScreen.reset(nullptr);
+#ifdef INFINITIME_SON_BUILD
+  RestartHeartRateHold();
+#endif
   SetFullRefresh(direction);
 
   switch (app) {

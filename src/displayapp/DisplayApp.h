@@ -150,6 +150,15 @@ namespace Pinetime {
       bool isDimmed = false;
 
 #ifdef INFINITIME_SON_BUILD
+      // Hold only the inactivity timeout: up to 30 s while a heart rate is awaited, then up to
+      // 30 s to read it, 60 s total.
+      TickType_t heartRateHoldStart = 0;
+      TickType_t heartRateLandedTick = 0;
+      bool heartRateWasWaiting = false;
+      bool heartRateLanded = false;
+      void RestartHeartRateHold();
+      bool HoldScreenForHeartRate();
+
       // Tick at which the display last started running. The son face only accepts PRIME on a
       // longer press when the screen has been on for >= 2 s (a press in a kit bag wakes the
       // watch, and the button handler would still emit a longer press 1.8 s later).

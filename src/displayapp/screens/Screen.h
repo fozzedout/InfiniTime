@@ -46,6 +46,14 @@ namespace Pinetime {
         virtual bool OnButtonLongerPressed() {
           return false;
         }
+
+        /** None = no heart rate on this screen, or measurement stopped; Waiting = measuring, no
+         *  reading yet; Shown = a reading is displayed. DisplayApp uses it to hold off the
+         *  inactivity timeout. */
+        enum class HeartRateView : uint8_t { None, Waiting, Shown };
+        virtual HeartRateView GetHeartRateView() const {
+          return HeartRateView::None;
+        }
 #endif
 
       protected:
