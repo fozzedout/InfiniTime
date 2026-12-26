@@ -187,10 +187,6 @@ void SystemTask::Work() {
   // The face shows a heart rate straight after boot instead of waiting for the HR app.
   heartRateController.Enable();
 #endif
-#ifdef INFINITIME_SON_BUILD
-  // The screen counts as freshly on from boot: nothing can have settled yet at this point.
-  awakeSince = xTaskGetTickCount();
-#endif
 
   buttonHandler.Init(this);
 
@@ -391,29 +387,10 @@ void SystemTask::Work() {
           PowerLogInstance().buttonEvents = PowerLogInstance().buttonEvents + 1;
 #endif
           Controllers::ButtonActions action = Controllers::ButtonActions::None;
-#ifdef INFINITIME_SON_BUILD
-          // Take the stamp of the edge that produced this event. Read pending before the tick: the
-          // ISR only writes the tick while nothing is pending, so a true flag pins the tick. An edge
-          // that lands between the read and the clear loses its stamp, and the next press is then
-          // refused (never wrongly armed).
-          const bool edgeStamped = buttonEdgePending;
-          const TickType_t pressBegan = buttonEdgeTick;
-          buttonEdgePending = false;
-#endif
           if (nrf_gpio_pin_read(Pinetime::PinMap::Button) == 0) {
             action = buttonHandler.HandleEvent(Controllers::ButtonHandler::Events::Release);
-#ifdef INFINITIME_SON_BUILD
-            pressMayArm = false;
-#endif
           } else {
             action = buttonHandler.HandleEvent(Controllers::ButtonHandler::Events::Press);
-#ifdef INFINITIME_SON_BUILD
-            // Eligibility is decided from the tick the press physically began (the edge stamp),
-            // not from when this debounced press is processed. A press that began before
-            // awakeSince (e.g. the press that woke the watch) gives a negative difference.
-            pressMayArm = edgeStamped && !IsSleeping() &&
-                          static_cast<int32_t>(pressBegan - awakeSince) >= static_cast<int32_t>(pdMS_TO_TICKS(2000));
-#endif
             // This is for faster wakeup, sacrificing special longpress and doubleclick handling while sleeping
             if (IsSleeping()) {
               fastWakeUpDone = true;
@@ -646,10 +623,6 @@ void SystemTask::GoToRunning() {
   // Counted here so only real sleep->running transitions appear in the log.
   PowerLogInstance().CountWake();
 #endif
-#ifdef INFINITIME_SON_BUILD
-  awakeSince = xTaskGetTickCount();
-  pressMayArm = false;
-#endif
   if (state == SystemTaskState::Sleeping || state == SystemTaskState::AODSleeping) {
     // SPI only switched off when entering Sleeping, not AOD or GoingToSleep
     if (state == SystemTaskState::Sleeping) {
@@ -680,10 +653,6 @@ void SystemTask::GoToSleep() {
   if (IsSleepDisabled()) {
     return;
   }
-#ifdef INFINITIME_SON_BUILD
-  // A press held across the sleep transition must not stay armed.
-  pressMayArm = false;
-#endif
   NRF_LOG_INFO("[systemtask] Going to sleep");
   if (settingsController.GetAlwaysOnDisplay()) {
     displayApp.PushMessage(Pinetime::Applications::Display::Messages::GoToAOD);
@@ -786,13 +755,7 @@ void SystemTask::HandleButtonAction(Controllers::ButtonActions action) {
       displayApp.PushMessage(Applications::Display::Messages::ButtonLongPressed);
       break;
     case Actions::LongerPress:
-#ifdef INFINITIME_SON_BUILD
-      displayApp.PushMessage(pressMayArm ? Applications::Display::Messages::ButtonLongerPressedMayArmPrime
-                                         : Applications::Display::Messages::ButtonLongerPressed);
-      pressMayArm = false;
-#else
       displayApp.PushMessage(Applications::Display::Messages::ButtonLongerPressed);
-#endif
       break;
     default:
       return;

@@ -33,7 +33,7 @@ if(BUILD_RESOURCES)
 endif()
 
 if(INFINITIME_SON_BUILD)
-  message("    * Son build (Engine face + PRIME) : Enabled")
+  message("    * Son build (Sport face, HR on at boot, warm-up target in the Heart Rate app) : Enabled")
 endif()
 
 if(INFINITIME_POWER_LOG)
@@ -50,7 +50,7 @@ set(TARGET_DEVICE "PINETIME" CACHE STRING "Target device")
 set_property(CACHE TARGET_DEVICE PROPERTY STRINGS PINETIME MOY_TFK5 MOY_TIN5 MOY_TON5 MOY_UNK)
 
 # Son's watch build. OFF by default: with the flag off the stock firmware is unchanged.
-option(INFINITIME_SON_BUILD "Son's watch: Engine face, HR on at boot, PRIME mode" OFF)
+option(INFINITIME_SON_BUILD "Son's watch: Sport face, HR on at boot, warm-up target in the Heart Rate app" OFF)
 # Battery-drain diagnostic: cumulative counters written to /powerlog.csv, read back over BLE FS.
 # OFF by default: with the flag off the firmware is unchanged (not a single byte of new code).
 option(INFINITIME_POWER_LOG "Battery-drain diagnostic log to /powerlog.csv (developer use)" OFF)

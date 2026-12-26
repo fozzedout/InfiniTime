@@ -432,7 +432,6 @@ list(APPEND SOURCE_FILES
         displayapp/screens/WatchFaceNumerals.cpp
         displayapp/screens/WatchFacePrideFlag.cpp
         displayapp/screens/WatchFaceLegend.cpp
-        $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/WatchFaceEngine.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/WatchFaceSport.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/Activity.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportCommon.cpp>
@@ -808,8 +807,8 @@ add_definitions(-DFREERTOS)
 add_definitions(-D__STACK_SIZE=1024)
 add_definitions(-D__HEAP_SIZE=0)
 
-# Son's watch build (Engine face + PRIME mode). Only defined when the CMake option is ON, so the
-# stock build stays byte-for-byte identical.
+# Son's watch build (Sport face, HR on at boot, warm-up target in the Heart Rate app). Only
+# defined when the CMake option is ON, so the stock build stays byte-for-byte identical.
 if(INFINITIME_SON_BUILD)
   add_definitions(-DINFINITIME_SON_BUILD)
 endif()

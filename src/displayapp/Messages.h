@@ -24,11 +24,6 @@ namespace Pinetime {
         AlarmTriggered,
         Chime,
         BleRadioEnableToggle,
-#ifdef INFINITIME_SON_BUILD
-        // A longer press whose press began with the screen settled on (>= 2 s after wake).
-        // The PRIME eligibility decision travels with the event itself.
-        ButtonLongerPressedMayArmPrime,
-#endif
       };
     }
   }

@@ -1,6 +1,10 @@
 #include "displayapp/screens/HeartRate.h"
 #include <lvgl/lvgl.h>
 #include <components/heartrate/HeartRateController.h>
+#ifdef INFINITIME_SON_BUILD
+#include "components/motor/MotorController.h"
+#include "components/settings/Settings.h"
+#endif
 
 #include "displayapp/DisplayApp.h"
 #include "displayapp/InfiniTimeTheme.h"
@@ -26,11 +30,74 @@ namespace {
     auto* screen = static_cast<HeartRate*>(obj->user_data);
     screen->OnStartStopEvent(event);
   }
+
+#ifdef INFINITIME_SON_BUILD
+  constexpr TickType_t kDwell = pdMS_TO_TICKS(4000);
+  constexpr TickType_t kEditIdle = pdMS_TO_TICKS(10 * 1000);
+  constexpr TickType_t kResumeWindow = pdMS_TO_TICKS(2 * 60 * 1000);
+  constexpr int kTargetStep = 5;
+  constexpr int kTargetTop = 160;
+  constexpr int kTargetPadX = 40;
+  constexpr int kTargetPadTop = 15;
+  constexpr int kStatusOffset = 6;
+
+  enum class RunPhase : uint8_t { WarmingUp, Reached };
+  struct RunState {
+    bool active = false;
+    RunPhase phase = RunPhase::WarmingUp;
+    bool sensorWasOn = false;
+    TickType_t closedAt = 0;
+  };
+  // File-scope so a notification/alarm destroying the screen does not cancel an active run.
+  RunState runState;
+
+  enum : uint8_t { kColourLightGray, kColourHighlight, kColourOrange, kColourGray, kColourWhite };
+
+  void SetLabelColour(lv_obj_t* label, lv_color_t colour, uint8_t& cached, uint8_t key) {
+    if (cached == key) {
+      return;
+    }
+    cached = key;
+    lv_obj_set_style_local_text_color(label, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colour);
+  }
+
+  void btnWarmUpEventHandler(lv_obj_t* obj, lv_event_t event) {
+    auto* screen = static_cast<HeartRate*>(obj->user_data);
+    screen->OnWarmUpEvent(event);
+  }
+
+  void targetEventHandler(lv_obj_t* obj, lv_event_t event) {
+    auto* screen = static_cast<HeartRate*>(obj->user_data);
+    screen->OnTargetEvent(event);
+  }
+#endif
 }
 
+#ifdef INFINITIME_SON_BUILD
+HeartRate::HeartRate(Controllers::HeartRateController& heartRateController,
+                     Controllers::Settings& settingsController,
+                     Controllers::MotorController& motorController,
+                     System::SystemTask& systemTask)
+  : heartRateController {heartRateController},
+    settingsController {settingsController},
+    motorController {motorController},
+    wakeLock(systemTask) {
+#else
 HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, System::SystemTask& systemTask)
   : heartRateController {heartRateController}, wakeLock(systemTask) {
+#endif
   bool isHrRunning = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
+#ifdef INFINITIME_SON_BUILD
+  const TickType_t now = xTaskGetTickCount();
+  if (runState.active && (now - runState.closedAt) < kResumeWindow &&
+      heartRateController.State() != Controllers::HeartRateController::States::Stopped) {
+    // Resume after a screen teardown; start the dwell timer fresh, keeping the phase.
+    dwellActive = false;
+    dwellStart = 0;
+  } else {
+    runState = RunState {};
+  }
+#endif
   label_hr = lv_label_create(lv_scr_act(), nullptr);
 
   lv_obj_set_style_local_text_font(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
@@ -42,23 +109,54 @@ HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, Syst
   }
 
   lv_label_set_text_static(label_hr, "---");
+#ifdef INFINITIME_SON_BUILD
+  lv_obj_align(label_hr, nullptr, LV_ALIGN_CENTER, 0, -54);
+#else
   lv_obj_align(label_hr, nullptr, LV_ALIGN_CENTER, 0, -40);
+#endif
 
   label_bpm = lv_label_create(lv_scr_act(), nullptr);
   lv_label_set_text_static(label_bpm, "Heart rate BPM");
+#ifdef INFINITIME_SON_BUILD
+  lv_obj_align(label_bpm, label_hr, LV_ALIGN_OUT_TOP_MID, 0, -6);
+#else
   lv_obj_align(label_bpm, label_hr, LV_ALIGN_OUT_TOP_MID, 0, -20);
+#endif
 
   label_status = lv_label_create(lv_scr_act(), nullptr);
   lv_obj_set_style_local_text_color(label_status, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_GRAY);
   lv_label_set_text_static(label_status, ToString(Pinetime::Controllers::HeartRateController::States::NotEnoughData));
 
+#ifdef INFINITIME_SON_BUILD
+  lv_obj_align(label_status, label_hr, LV_ALIGN_OUT_BOTTOM_MID, 0, kStatusOffset);
+
+  label_target = lv_label_create(lv_scr_act(), nullptr);
+  lv_obj_set_click(label_target, false);
+  // A transparent hit box extends the tap area 40 px sideways and 15 px up, not down onto
+  // the buttons (LVGL's tiny extended-click mode would also extend it downward).
+  targetHit = lv_obj_create(lv_scr_act(), nullptr);
+  targetHit->user_data = this;
+  lv_obj_set_style_local_bg_opa(targetHit, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
+  lv_obj_set_style_local_border_width(targetHit, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+  lv_obj_set_click(targetHit, true);
+  lv_obj_set_event_cb(targetHit, targetEventHandler);
+  UpdateTargetLabel();
+#else
   lv_obj_align(label_status, label_hr, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
+#endif
 
   btn_startStop = lv_btn_create(lv_scr_act(), nullptr);
   btn_startStop->user_data = this;
   lv_obj_set_height(btn_startStop, 50);
+#ifdef INFINITIME_SON_BUILD
+  lv_obj_set_width(btn_startStop, 110);
+#endif
   lv_obj_set_event_cb(btn_startStop, btnStartStopEventHandler);
+#ifdef INFINITIME_SON_BUILD
+  lv_obj_align(btn_startStop, nullptr, LV_ALIGN_IN_BOTTOM_LEFT, 0, 0);
+#else
   lv_obj_align(btn_startStop, nullptr, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
+#endif
 
   label_startStop = lv_label_create(btn_startStop, nullptr);
   UpdateStartStopButton(isHrRunning);
@@ -66,11 +164,36 @@ HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, Syst
     wakeLock.Lock();
   }
 
+#ifdef INFINITIME_SON_BUILD
+  btn_warmUp = lv_btn_create(lv_scr_act(), nullptr);
+  btn_warmUp->user_data = this;
+  lv_obj_set_height(btn_warmUp, 50);
+  lv_obj_set_width(btn_warmUp, 124);
+  lv_obj_set_event_cb(btn_warmUp, btnWarmUpEventHandler);
+  lv_obj_align(btn_warmUp, nullptr, LV_ALIGN_IN_BOTTOM_RIGHT, 0, 0);
+  label_warmUp = lv_label_create(btn_warmUp, nullptr);
+  UpdateWarmUpButton();
+  if (runState.active) {
+    lv_obj_set_hidden(btn_startStop, true);
+  }
+#endif
+
   taskRefresh = lv_task_create(RefreshTaskCallback, 100, LV_TASK_PRIO_MID, this);
+#ifdef INFINITIME_SON_BUILD
+  Refresh();
+#endif
 }
 
 HeartRate::~HeartRate() {
   lv_task_del(taskRefresh);
+#ifdef INFINITIME_SON_BUILD
+  if (editing) {
+    LeaveEdit();
+  }
+  if (runState.active) {
+    runState.closedAt = xTaskGetTickCount();
+  }
+#endif
   lv_obj_clean(lv_scr_act());
 }
 
@@ -91,22 +214,115 @@ void HeartRate::Refresh() {
       }
   }
 
+#ifdef INFINITIME_SON_BUILD
+  const uint8_t bpm = heartRateController.HeartRate();
+  const bool valid = state == Controllers::HeartRateController::States::Running && bpm != 0;
+  const TickType_t now = xTaskGetTickCount();
+
+  if (editing && (now - lastEditInput) >= kEditIdle) {
+    LeaveEdit();
+  }
+
+  if (runState.active) {
+    const uint8_t target = settingsController.GetHrWarmUpTarget();
+    if (runState.phase == RunPhase::WarmingUp) {
+      if (valid && bpm >= target) {
+        if (!dwellActive) {
+          dwellActive = true;
+          dwellStart = now;
+        } else if ((now - dwellStart) >= kDwell) {
+          runState.phase = RunPhase::Reached;
+          dwellActive = false;
+          motorController.RunForDuration(200);
+        }
+      } else {
+        dwellActive = false;
+      }
+    } else {
+      const uint8_t lowThreshold = static_cast<uint8_t>(target - Controllers::Settings::hrWarmUpHysteresis);
+      if (!valid) {
+        // A dropout restarts the dwell timer but must never re-arm the buzz.
+        dwellActive = false;
+      } else if (bpm < lowThreshold) {
+        if (!dwellActive) {
+          dwellActive = true;
+          dwellStart = now;
+        } else if ((now - dwellStart) >= kDwell) {
+          runState.phase = RunPhase::WarmingUp;
+          dwellActive = false;
+        }
+      } else {
+        dwellActive = false;
+      }
+    }
+  }
+
+  lv_color_t hrColour;
+  uint8_t hrKey;
+  lv_color_t statusColour;
+  uint8_t statusKey;
+  const char* statusText;
+  if (runState.active) {
+    if (runState.phase == RunPhase::Reached) {
+      hrColour = Colors::highlight;
+      hrKey = kColourHighlight;
+      statusText = "Target reached";
+      statusColour = Colors::highlight;
+      statusKey = kColourHighlight;
+    } else {
+      hrColour = Colors::orange;
+      hrKey = kColourOrange;
+      statusText = valid ? "Warming up" : ToString(state);
+      statusColour = LV_COLOR_GRAY;
+      statusKey = kColourGray;
+    }
+  } else {
+    const bool hrRunning = state != Controllers::HeartRateController::States::Stopped;
+    hrColour = hrRunning ? Colors::highlight : Colors::lightGray;
+    hrKey = hrRunning ? kColourHighlight : kColourLightGray;
+    statusText = editing ? "Swipe up/down,\ntap to save" : ToString(state);
+    statusColour = LV_COLOR_GRAY;
+    statusKey = kColourGray;
+  }
+  SetLabelColour(label_hr, hrColour, hrColourKey, hrKey);
+  SetLabelColour(label_status, statusColour, statusColourKey, statusKey);
+  SetLabelColour(label_target,
+                 editing ? Colors::orange : LV_COLOR_WHITE,
+                 targetColourKey,
+                 editing ? kColourOrange : kColourWhite);
+  lv_label_set_text_static(label_status, statusText);
+  lv_obj_align(label_status, label_hr, LV_ALIGN_OUT_BOTTOM_MID, 0, kStatusOffset);
+#else
   lv_label_set_text_static(label_status, ToString(state));
   lv_obj_align(label_status, label_hr, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
+#endif
 }
 
 void HeartRate::OnStartStopEvent(lv_event_t event) {
   if (event == LV_EVENT_CLICKED) {
+#ifdef INFINITIME_SON_BUILD
+    if (editing) {
+      LeaveEdit();
+    }
+#endif
     if (heartRateController.State() == Controllers::HeartRateController::States::Stopped) {
       heartRateController.Enable();
       UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
       wakeLock.Lock();
+#ifndef INFINITIME_SON_BUILD
       lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::highlight);
+#else
+      Refresh();
+#endif
     } else {
       heartRateController.Disable();
       UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
       wakeLock.Release();
+#ifndef INFINITIME_SON_BUILD
       lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+#else
+      Refresh();
+#endif
     }
   }
 }
@@ -118,3 +334,139 @@ void HeartRate::UpdateStartStopButton(bool isRunning) {
     lv_label_set_text_static(label_startStop, "Start");
   }
 }
+
+#ifdef INFINITIME_SON_BUILD
+void HeartRate::UpdateWarmUpButton() {
+  lv_label_set_text_static(label_warmUp, runState.active ? "Stop" : "Warm-up");
+}
+
+void HeartRate::UpdateTargetLabel() {
+  const uint8_t value = editing ? editTarget : settingsController.GetHrWarmUpTarget();
+  lv_label_set_text_fmt(label_target, "Target %d bpm", static_cast<int>(value));
+  lv_obj_align(label_target, nullptr, LV_ALIGN_IN_TOP_MID, 0, kTargetTop);
+  if (targetHit != nullptr) {
+    lv_obj_set_size(targetHit,
+                    lv_obj_get_width(label_target) + 2 * kTargetPadX,
+                    lv_obj_get_height(label_target) + kTargetPadTop);
+    lv_obj_align(targetHit, nullptr, LV_ALIGN_IN_TOP_MID, 0, kTargetTop - kTargetPadTop);
+  }
+}
+
+void HeartRate::EnterEdit() {
+  if (editing || runState.active) {
+    return;
+  }
+  editing = true;
+  editTarget = settingsController.GetHrWarmUpTarget();
+  lastEditInput = xTaskGetTickCount();
+  UpdateTargetLabel();
+}
+
+void HeartRate::LeaveEdit() {
+  if (!editing) {
+    return;
+  }
+  editing = false;
+  settingsController.SetHrWarmUpTarget(editTarget);
+  settingsController.SaveSettings();
+  UpdateTargetLabel();
+}
+
+void HeartRate::AdjustTarget(int delta) {
+  if (!editing) {
+    return;
+  }
+  int value = static_cast<int>(editTarget) + delta;
+  if (value < Controllers::Settings::hrMinWarmUpTarget) {
+    value = Controllers::Settings::hrMinWarmUpTarget;
+  } else if (value > Controllers::Settings::hrMaxWarmUpTarget) {
+    value = Controllers::Settings::hrMaxWarmUpTarget;
+  }
+  if (value != editTarget) {
+    editTarget = static_cast<uint8_t>(value);
+    UpdateTargetLabel();
+    lastEditInput = xTaskGetTickCount();
+  }
+}
+
+void HeartRate::StartRun() {
+  if (runState.active) {
+    return;
+  }
+  runState.active = true;
+  runState.phase = RunPhase::WarmingUp;
+  runState.sensorWasOn = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
+  dwellActive = false;
+  if (!runState.sensorWasOn) {
+    heartRateController.Enable();
+    UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
+  }
+  wakeLock.Lock();
+  lv_obj_set_hidden(btn_startStop, true);
+  UpdateWarmUpButton();
+  Refresh();
+}
+
+void HeartRate::StopRun() {
+  if (!runState.active) {
+    return;
+  }
+  const bool sensorWasOn = runState.sensorWasOn;
+  runState = RunState {};
+  dwellActive = false;
+  lv_obj_set_hidden(btn_startStop, false);
+  UpdateWarmUpButton();
+  if (!sensorWasOn) {
+    heartRateController.Disable();
+    UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
+    wakeLock.Release();
+  } else {
+    UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
+  }
+  Refresh();
+}
+
+void HeartRate::OnWarmUpEvent(lv_event_t event) {
+  if (event == LV_EVENT_CLICKED) {
+    if (editing) {
+      LeaveEdit();
+    }
+    if (runState.active) {
+      StopRun();
+    } else {
+      StartRun();
+    }
+  }
+}
+
+void HeartRate::OnTargetEvent(lv_event_t event) {
+  if (event != LV_EVENT_CLICKED || runState.active) {
+    return;
+  }
+  if (editing) {
+    LeaveEdit();
+  } else {
+    EnterEdit();
+  }
+  Refresh();
+}
+
+bool HeartRate::OnTouchEvent(TouchEvents event) {
+  if (!editing) {
+    return false;
+  }
+  switch (event) {
+    case TouchEvents::SwipeUp:
+      AdjustTarget(kTargetStep);
+      return true;
+    case TouchEvents::SwipeDown:
+      AdjustTarget(-kTargetStep);
+      return true;
+    case TouchEvents::SwipeLeft:
+    case TouchEvents::SwipeRight:
+      return true;
+    default:
+      return false;
+  }
+}
+#endif

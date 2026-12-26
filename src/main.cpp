@@ -183,11 +183,6 @@ void nrfx_gpiote_evt_handler(nrfx_gpiote_pin_t pin, nrf_gpiote_polarity_t action
     xTimerStartFromISR(debounceChargeTimer, &xHigherPriorityTaskWoken);
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
   } else if (pin == Pinetime::PinMap::Button) {
-#ifdef INFINITIME_SON_BUILD
-    // The ISR sees the pin edge, SystemTask only sees the debounced event: stamp it here so the
-    // press-began decision does not depend on when the debounce timer fires.
-    systemTask.OnButtonEdgeFromISR(xTaskGetTickCountFromISR());
-#endif
     xTimerStartFromISR(debounceTimer, &xHigherPriorityTaskWoken);
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
   }

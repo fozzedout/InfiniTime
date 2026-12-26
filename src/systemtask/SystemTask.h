@@ -107,23 +107,6 @@ namespace Pinetime {
         return state != SystemTaskState::Running;
       }
 
-#ifdef INFINITIME_SON_BUILD
-      // Read-only for the simulator harness: asserts that PRIME released its wake lock.
-      uint8_t WakeLocksHeld() const {
-        return wakeLocksHeld;
-      }
-
-      // Called from the button GPIOTE ISR on every pin edge. Records the tick of the FIRST edge
-      // since the last button event SystemTask processed, i.e. when the press physically began
-      // (bounces after it are ignored). Single writer (ISR) / single consumer (SystemTask).
-      void OnButtonEdgeFromISR(TickType_t tick) {
-        if (!buttonEdgePending) {
-          buttonEdgeTick = tick;
-          buttonEdgePending = true;
-        }
-      }
-#endif
-
     private:
       TaskHandle_t taskHandle;
 
@@ -174,10 +157,6 @@ namespace Pinetime {
       void HandleButtonAction(Controllers::ButtonActions action);
       bool fastWakeUpDone = false;
 #ifdef INFINITIME_SON_BUILD
-      volatile TickType_t buttonEdgeTick = 0;    // tick of the first edge of the unprocessed press
-      volatile bool buttonEdgePending = false;   // an edge stamp is waiting to be consumed
-      TickType_t awakeSince = 0;                 // tick of the last sleep->running transition (or boot)
-      bool pressMayArm = false;                  // current press began settled; SystemTask-only state
       Controllers::PersistStore persistStore;
       bool persistRestoreDone = false;
       bool persistProvisional = false;      // saved records applied before the clock was set

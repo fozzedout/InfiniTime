@@ -43,22 +43,14 @@ namespace Pinetime {
       enum class DfuAndFsMode : uint8_t { Disabled, Enabled, EnabledTillReboot };
 
 #ifdef INFINITIME_SON_BUILD
-      // Engine face HR band upper edges in bpm. Lower edges are derived as upper - 5.
-      static constexpr uint8_t hrDefaultWarmUp = 123;
-      static constexpr uint8_t hrDefaultWorkUp = 140;
-      // REDLINE 190/185 is an UNVERIFIED PLACEHOLDER: his true maximum heart rate has never
-      // been measured. Do not treat it as a training zone. It is visual only (plus the two
-      // buzzes on arrival) and never makes a sound or a repeated buzz.
-      static constexpr uint8_t hrDefaultRedUp = 190;
-      static constexpr uint8_t hrHysteresis = 5;
-      static constexpr uint8_t hrMinWarmUp = 90;
-      static constexpr uint8_t hrMaxWarmUp = 200;
-      static constexpr uint8_t hrMinBandGap = 10;
-      static constexpr uint8_t hrMaxRedUp = 220;
+      // Warm-up target in bpm for the Heart Rate app's warm-up run.
+      static constexpr uint8_t hrDefaultWarmUpTarget = 140;
+      static constexpr uint8_t hrMinWarmUpTarget = 90;
+      static constexpr uint8_t hrMaxWarmUpTarget = 200;
+      static constexpr uint8_t hrWarmUpHysteresis = 5;
 
-      static constexpr bool HrThresholdsValid(uint8_t warm, uint8_t work, uint8_t red) {
-        return warm >= hrMinWarmUp && warm <= hrMaxWarmUp && work >= warm + hrMinBandGap &&
-               red >= work + hrMinBandGap && red <= hrMaxRedUp;
+      static constexpr bool HrWarmUpTargetValid(uint8_t target) {
+        return target >= hrMinWarmUpTarget && target <= hrMaxWarmUpTarget;
       }
 #endif
 
@@ -372,36 +364,14 @@ namespace Pinetime {
       }
 
 #ifdef INFINITIME_SON_BUILD
-      uint8_t GetHrWarmUp() const {
-        return settings.hrWarmUp;
+      uint8_t GetHrWarmUpTarget() const {
+        return settings.hrWarmUpTarget;
       }
 
-      void SetHrWarmUp(uint8_t value) {
-        if (value != settings.hrWarmUp) {
+      void SetHrWarmUpTarget(uint8_t value) {
+        if (value != settings.hrWarmUpTarget) {
           settingsChanged = true;
-          settings.hrWarmUp = value;
-        }
-      }
-
-      uint8_t GetHrWorkUp() const {
-        return settings.hrWorkUp;
-      }
-
-      void SetHrWorkUp(uint8_t value) {
-        if (value != settings.hrWorkUp) {
-          settingsChanged = true;
-          settings.hrWorkUp = value;
-        }
-      }
-
-      uint8_t GetHrRedUp() const {
-        return settings.hrRedUp;
-      }
-
-      void SetHrRedUp(uint8_t value) {
-        if (value != settings.hrRedUp) {
-          settingsChanged = true;
-          settings.hrRedUp = value;
+          settings.hrWarmUpTarget = value;
         }
       }
 #endif
@@ -410,8 +380,7 @@ namespace Pinetime {
       Pinetime::Controllers::FS& fs;
 
 #ifdef INFINITIME_SON_BUILD
-      // The son layout has extra HR threshold fields, so an old son settings file is ignored
-      // (defaults load) rather than misread. The stock build stays byte-identical.
+      // Keep the version and on-flash layout unchanged so existing son settings keep loading.
       static constexpr uint32_t settingsVersion = 0x000b;
 #else
       static constexpr uint32_t settingsVersion = 0x000a;
@@ -459,10 +428,11 @@ namespace Pinetime {
         uint16_t heartRateBackgroundPeriod = std::numeric_limits<uint16_t>::max(); // Disabled by default
 #endif
 #ifdef INFINITIME_SON_BUILD
-        // Engine face HR band upper edges in bpm. Lower edges are derived as upper - 5.
-        uint8_t hrWarmUp = hrDefaultWarmUp;
-        uint8_t hrWorkUp = hrDefaultWorkUp;
-        uint8_t hrRedUp = hrDefaultRedUp;
+        // Same on-flash layout as before: the target reuses the old middle byte, and the first
+        // and third stay reserved with their old defaults so older firmware still accepts the file.
+        uint8_t hrReservedLow = 123;
+        uint8_t hrWarmUpTarget = hrDefaultWarmUpTarget;
+        uint8_t hrReservedHigh = 190;
 #endif
       };
 
@@ -483,7 +453,7 @@ namespace Pinetime {
     };
 
 #ifdef INFINITIME_SON_BUILD
-    static_assert(Settings::HrThresholdsValid(Settings::hrDefaultWarmUp, Settings::hrDefaultWorkUp, Settings::hrDefaultRedUp));
+    static_assert(Settings::HrWarmUpTargetValid(Settings::hrDefaultWarmUpTarget));
 #endif
   }
 }

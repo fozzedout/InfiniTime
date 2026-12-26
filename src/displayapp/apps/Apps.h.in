@@ -62,10 +62,9 @@ namespace Pinetime {
       PrideFlag,
       Legend,
 #ifdef INFINITIME_SON_BUILD
-      // Son-build faces only (see INFINITIME_SON_BUILD): nothing is compiled for them in the
-      // stock build. Sport is first so it is the fallback/default face.
-      Sport,
-      Engine
+      // Son-build only: nothing is compiled for it in the stock build. Sport is first so it is
+      // the fallback/default face.
+      Sport
 #endif
     };
 

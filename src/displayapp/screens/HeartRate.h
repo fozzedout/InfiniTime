@@ -12,6 +12,10 @@
 namespace Pinetime {
   namespace Controllers {
     class HeartRateController;
+#ifdef INFINITIME_SON_BUILD
+    class Settings;
+    class MotorController;
+#endif
   }
 
   namespace Applications {
@@ -19,7 +23,17 @@ namespace Pinetime {
 
       class HeartRate : public Screen {
       public:
+#ifdef INFINITIME_SON_BUILD
+        HeartRate(Controllers::HeartRateController& HeartRateController,
+                  Controllers::Settings& settingsController,
+                  Controllers::MotorController& motorController,
+                  System::SystemTask& systemTask);
+        void OnWarmUpEvent(lv_event_t event);
+        void OnTargetEvent(lv_event_t event);
+        bool OnTouchEvent(TouchEvents event) override;
+#else
         HeartRate(Controllers::HeartRateController& HeartRateController, System::SystemTask& systemTask);
+#endif
         ~HeartRate() override;
 
         void Refresh() override;
@@ -28,6 +42,10 @@ namespace Pinetime {
 
       private:
         Controllers::HeartRateController& heartRateController;
+#ifdef INFINITIME_SON_BUILD
+        Controllers::Settings& settingsController;
+        Controllers::MotorController& motorController;
+#endif
         Pinetime::System::WakeLock wakeLock;
         void UpdateStartStopButton(bool isRunning);
         lv_obj_t* label_hr;
@@ -35,6 +53,27 @@ namespace Pinetime {
         lv_obj_t* label_status;
         lv_obj_t* btn_startStop;
         lv_obj_t* label_startStop;
+#ifdef INFINITIME_SON_BUILD
+        void UpdateWarmUpButton();
+        void UpdateTargetLabel();
+        void EnterEdit();
+        void LeaveEdit();
+        void AdjustTarget(int delta);
+        void StartRun();
+        void StopRun();
+        lv_obj_t* label_target = nullptr;
+        lv_obj_t* targetHit = nullptr;
+        lv_obj_t* btn_warmUp = nullptr;
+        lv_obj_t* label_warmUp = nullptr;
+        uint8_t editTarget = 0;
+        bool editing = false;
+        TickType_t lastEditInput = 0;
+        bool dwellActive = false;
+        TickType_t dwellStart = 0;
+        uint8_t hrColourKey = 0xFF;
+        uint8_t statusColourKey = 0xFF;
+        uint8_t targetColourKey = 0xFF;
+#endif
 
         lv_task_t* taskRefresh;
       };
@@ -46,7 +85,14 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::heartBeat;
 
       static Screens::Screen* Create(AppControllers& controllers) {
+#ifdef INFINITIME_SON_BUILD
+        return new Screens::HeartRate(controllers.heartRateController,
+                                      controllers.settingsController,
+                                      controllers.motorController,
+                                      *controllers.systemTask);
+#else
         return new Screens::HeartRate(controllers.heartRateController, *controllers.systemTask);
+#endif
       };
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
