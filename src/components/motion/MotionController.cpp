@@ -93,6 +93,14 @@ void MotionController::Update(int16_t x, int16_t y, int16_t z, uint32_t sensorSt
   int32_t deltaSteps = nbSteps - oldSteps;
   if (deltaSteps > 0) {
     currentTripSteps += deltaSteps;
+#ifdef INFINITIME_SON_BUILD
+    // A failed I2C read returns 0 steps and the next good read then looks like a jump of
+    // the whole day (same after a late midnight sensor reset). Only totalSteps ignores
+    // those jumps; currentTripSteps keeps its existing behaviour.
+    if (deltaSteps <= static_cast<int32_t>(maxStepsPerUpdate)) {
+      totalSteps += static_cast<uint32_t>(deltaSteps);
+    }
+#endif
   }
   SetSteps(Days::Today, nbSteps);
 }

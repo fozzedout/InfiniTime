@@ -273,6 +273,13 @@ void HeartRateTask::HandleSensorData() {
     measurementSucceeded = true;
     valueCurrentlyShown = true;
     controller.Update(Controllers::HeartRateController::States::Running, bpm);
+#ifdef INFINITIME_SON_BUILD
+    if (state == States::BackgroundMeasuring) {
+      controller.OnBackgroundMeasurementFinished(static_cast<uint8_t>(bpm));
+    } else {
+      controller.OnForegroundReading(static_cast<uint8_t>(bpm));
+    }
+#endif
     return;
   }
   // If been measuring for longer than the time limit, set the last measurement time
@@ -290,6 +297,9 @@ void HeartRateTask::HandleSensorData() {
       valueCurrentlyShown = false;
     }
     if (state == States::BackgroundMeasuring) {
+#ifdef INFINITIME_SON_BUILD
+      controller.OnBackgroundMeasurementFinished(0);
+#endif
       lastMeasurementTime = xTaskGetTickCount() - backgroundMeasurementTimeLimit;
     } else {
       lastMeasurementTime = xTaskGetTickCount();

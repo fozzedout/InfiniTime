@@ -19,6 +19,10 @@
 #include "drivers/PinMap.h"
 #include "main.h"
 #include "BootErrors.h"
+#ifdef INFINITIME_SON_BUILD
+#include "components/datetime/DateTimeController.h"
+#include <chrono>
+#endif
 
 #ifdef INFINITIME_POWER_LOG
 #include "Version.h"
@@ -102,7 +106,12 @@ SystemTask::SystemTask(Drivers::SpiMaster& spi,
                      spiNorFlash,
                      heartRateController,
                      motionController,
-                     fs) {
+                     fs
+#ifdef INFINITIME_SON_BUILD
+                     ,
+                     healthLog
+#endif
+                     ) {
 }
 
 void SystemTask::Start() {
@@ -160,6 +169,7 @@ void SystemTask::Work() {
   settingsController.Init();
 #ifdef INFINITIME_SON_BUILD
   persistStore.Load(fs);
+  healthLog.Load(fs);
 #endif
 #ifdef INFINITIME_POWER_LOG
   {
@@ -182,6 +192,9 @@ void SystemTask::Work() {
 
   heartRateSensor.Init();
   heartRateSensor.Disable();
+#ifdef INFINITIME_SON_BUILD
+  heartRateController.SetHealthLog(&healthLog);
+#endif
   heartRateApp.Start();
 #if defined(INFINITIME_DAD_BUILD) || defined(INFINITIME_SON_BUILD)
   // The face shows a heart rate straight after boot instead of waiting for the HR app.
@@ -323,6 +336,9 @@ void SystemTask::Work() {
               // Last save before the reset; the device is Running here, which is safe
               // because FS calls are serialised by the FS mutex.
               PersistCommit(xTaskGetTickCount(), true);
+            }
+            if constexpr (Controllers::Settings::healthLogEnabled) {
+              healthLog.CloseAndFlush(fs, HealthLogClock(), motionController.TotalSteps());
             }
 #endif
             NVIC_SystemReset();
@@ -544,6 +560,8 @@ void SystemTask::Work() {
       monitor.Process();
       NoInit_BackUpTime = dateTimeController.CurrentDateTime();
 #ifdef INFINITIME_SON_BUILD
+      NoInit_TimeZone = dateTimeController.TzOffset();
+      NoInit_DstOffset = dateTimeController.DstOffset();
       if (!persistRestoreDone) {
         if (!dateTimeController.IsTimeSet()) {
           // Cold boot, clock not set yet: show the saved records now, assuming the saved day is today.
@@ -601,6 +619,7 @@ void SystemTask::Work() {
         persistStore.SetU32(Controllers::PersistStore::RecordId::ActiveMinutes, motionController.ActiveMinutes());
         PersistCommit(xTaskGetTickCount());
       }
+      UpdateHealthLog();
 #endif
       if (nrf_gpio_pin_read(PinMap::Button) == 0) {
         watchdog.Reload();
@@ -689,6 +708,50 @@ void SystemTask::PersistCommit(TickType_t now, bool force) {
     spiNorFlash.Wakeup();
   }
   persistStore.CommitIfDue(fs, now);
+  if (flashAsleep) {
+    if (BootloaderVersion::IsValid()) {
+      spiNorFlash.Sleep();
+    }
+    spi.Sleep();
+  }
+}
+
+Pinetime::Controllers::HealthLog::Clock SystemTask::HealthLogClock() {
+  Controllers::HealthLog::Clock clock {};
+  clock.uptime = static_cast<uint32_t>(dateTimeController.Uptime().count());
+  clock.utc = static_cast<uint32_t>(
+    std::chrono::duration_cast<std::chrono::seconds>(dateTimeController.UTCDateTime().time_since_epoch()).count());
+  clock.valid = dateTimeController.IsTimeSet();
+  return clock;
+}
+
+void SystemTask::UpdateHealthLog() {
+  if constexpr (!Controllers::Settings::healthLogEnabled) {
+    return;
+  }
+  const Controllers::HealthLog::Clock clock = HealthLogClock();
+
+  const auto backgroundInterval = settingsController.GetHeartRateBackgroundMeasurementInterval();
+  const bool backgroundIsTick =
+    backgroundInterval.has_value() && backgroundInterval.value() >= Controllers::HealthLog::intervalSeconds;
+  healthLog.Tick(clock, motionController.TotalSteps(), backgroundIsTick);
+
+  if (persistFirmwareUpdate || persistFileTransfer) {
+    return;
+  }
+  const bool screenOff = state == SystemTaskState::Sleeping || state == SystemTaskState::AODSleeping;
+  if (!healthLog.WorkDue(clock, screenOff)) {
+    return;
+  }
+  const bool flashAsleep = state == SystemTaskState::Sleeping;
+  if (flashAsleep) {
+    spi.Wakeup();
+    spiNorFlash.Wakeup();
+  }
+  healthLog.Work(fs, clock, nimbleController.healthLog().MaxPayload());
+  if (healthLog.PageSize() > 0) {
+    nimbleController.healthLog().SendPage(healthLog.Page(), healthLog.PageSize());
+  }
   if (flashAsleep) {
     if (BootloaderVersion::IsValid()) {
       spiNorFlash.Sleep();

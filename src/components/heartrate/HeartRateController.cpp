@@ -1,6 +1,9 @@
 #include "components/heartrate/HeartRateController.h"
 #include <heartratetask/HeartRateTask.h>
 #include <systemtask/SystemTask.h>
+#ifdef INFINITIME_SON_BUILD
+#include "components/healthlog/HealthLog.h"
+#endif
 
 using namespace Pinetime::Controllers;
 
@@ -33,3 +36,21 @@ void HeartRateController::SetHeartRateTask(Pinetime::Applications::HeartRateTask
 void HeartRateController::SetService(Pinetime::Controllers::HeartRateService* service) {
   this->service = service;
 }
+
+#ifdef INFINITIME_SON_BUILD
+void HeartRateController::SetHealthLog(Controllers::HealthLog* log) {
+  healthLog = log;
+}
+
+void HeartRateController::OnForegroundReading(uint8_t bpm) {
+  if (healthLog != nullptr) {
+    healthLog->OnForegroundReading(bpm);
+  }
+}
+
+void HeartRateController::OnBackgroundMeasurementFinished(uint8_t bpm) {
+  if (healthLog != nullptr) {
+    healthLog->OnBackgroundMeasurementFinished(bpm);
+  }
+}
+#endif

@@ -441,6 +441,8 @@ list(APPEND SOURCE_FILES
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportRle.cpp>
         $<$<BOOL:${INFINITIME_POWER_LOG}>:components/powerlog/PowerLog.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:components/persistence/PersistStore.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:components/healthlog/HealthLog.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:components/ble/HealthLogService.cpp>
 
         ##
 
@@ -570,6 +572,8 @@ list(APPEND RECOVERY_SOURCE_FILES
         components/motor/MotorController.cpp
         components/fs/FS.cpp
         $<$<BOOL:${INFINITIME_SON_BUILD}>:components/persistence/PersistStore.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:components/healthlog/HealthLog.cpp>
+        $<$<BOOL:${INFINITIME_SON_BUILD}>:components/ble/HealthLogService.cpp>
         buttonhandler/ButtonHandler.cpp
         touchhandler/TouchHandler.cpp
 
@@ -668,6 +672,8 @@ set(INCLUDE_FILES
         components/ble/ServiceDiscovery.h
         components/ble/BleClient.h
         components/ble/HeartRateService.h
+        components/ble/HealthLogService.h
+        components/healthlog/HealthLog.h
         components/ble/MotionService.h
         components/ble/SimpleWeatherService.h
         components/settings/Settings.h

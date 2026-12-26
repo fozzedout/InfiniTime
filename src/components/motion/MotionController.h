@@ -63,6 +63,16 @@ namespace Pinetime {
         return nbSteps[static_cast<std::underlying_type_t<Days>>(day)];
       }
 
+#ifdef INFINITIME_SON_BUILD
+      // Steps counted since boot, monotonic (restores/resets/carries do not touch it).
+      uint32_t TotalSteps() const {
+        return totalSteps;
+      }
+      // Update runs every 100 ms, so a larger delta is an I2C read that returned 0
+      // (or a late midnight reset), not real steps in one tick.
+      static constexpr uint32_t maxStepsPerUpdate = 100;
+#endif
+
       void ResetTrip() {
         currentTripSteps = 0;
       }
@@ -104,6 +114,7 @@ namespace Pinetime {
       TickType_t time = 0;
 
 #ifdef INFINITIME_SON_BUILD
+      uint32_t totalSteps = 0;
       uint32_t stepsBaseline = 0;
       uint32_t activeMinutes = 0;
       uint32_t activityStartSteps = 0;

@@ -52,6 +52,14 @@ namespace Pinetime {
       static constexpr bool HrWarmUpTargetValid(uint8_t target) {
         return target >= hrMinWarmUpTarget && target <= hrMaxWarmUpTarget;
       }
+
+      // Health log (heart rate + step backlog) written while the screen is off.
+      static constexpr bool healthLogEnabled = true;
+      // One record every 10 minutes, matching the default background HR period.
+      static constexpr uint16_t healthLogIntervalSeconds = 600;
+      // Keep at least 4032 records: 4032 x 8 bytes = 32 KiB guaranteed, up to 36 KiB
+      // maximum on flash (one spare segment).
+      static constexpr uint16_t healthLogMinRecords = 4032;
 #endif
 
       struct PineTimeStyle {

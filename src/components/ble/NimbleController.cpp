@@ -34,7 +34,12 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
                                    Pinetime::Drivers::SpiNorFlash& spiNorFlash,
                                    HeartRateController& heartRateController,
                                    MotionController& motionController,
-                                   FS& fs)
+                                   FS& fs
+#ifdef INFINITIME_SON_BUILD
+                                   ,
+                                   HealthLog& healthLog
+#endif
+                                   )
   : systemTask {systemTask},
     bleController {bleController},
     dateTimeController {dateTimeController},
@@ -53,6 +58,9 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
     heartRateService {*this, heartRateController},
     motionService {*this, motionController},
     fsService {systemTask, fs},
+#ifdef INFINITIME_SON_BUILD
+    healthLogService {*this, healthLog},
+#endif
     serviceDiscovery({&currentTimeClient, &alertNotificationClient}) {
 }
 
@@ -102,6 +110,10 @@ void NimbleController::Init() {
   heartRateService.Init();
   motionService.Init();
   fsService.Init();
+#ifdef INFINITIME_SON_BUILD
+  // Last: keeps the existing GATT attribute handles unchanged for phones with a cached table.
+  healthLogService.Init();
+#endif
 
   int rc;
   rc = ble_hs_util_ensure_addr(0);
@@ -365,12 +377,21 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       if (event->subscribe.reason == BLE_GAP_SUBSCRIBE_REASON_TERM) {
         heartRateService.UnsubscribeNotification(event->subscribe.attr_handle);
         motionService.UnsubscribeNotification(event->subscribe.attr_handle);
+#ifdef INFINITIME_SON_BUILD
+        healthLogService.UnsubscribeNotification(event->subscribe.attr_handle);
+#endif
       } else if (event->subscribe.prev_notify == 0 && event->subscribe.cur_notify == 1) {
         heartRateService.SubscribeNotification(event->subscribe.attr_handle);
         motionService.SubscribeNotification(event->subscribe.attr_handle);
+#ifdef INFINITIME_SON_BUILD
+        healthLogService.SubscribeNotification(event->subscribe.attr_handle);
+#endif
       } else if (event->subscribe.prev_notify == 1 && event->subscribe.cur_notify == 0) {
         heartRateService.UnsubscribeNotification(event->subscribe.attr_handle);
         motionService.UnsubscribeNotification(event->subscribe.attr_handle);
+#ifdef INFINITIME_SON_BUILD
+        healthLogService.UnsubscribeNotification(event->subscribe.attr_handle);
+#endif
       }
       break;
 

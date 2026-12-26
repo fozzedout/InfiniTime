@@ -16,6 +16,9 @@
 #include "components/ble/DfuService.h"
 #include "components/ble/FSService.h"
 #include "components/ble/HeartRateService.h"
+#ifdef INFINITIME_SON_BUILD
+#include "components/ble/HealthLogService.h"
+#endif
 #include "components/ble/ImmediateAlertService.h"
 #include "components/ble/MusicService.h"
 #include "components/ble/NavigationService.h"
@@ -36,6 +39,7 @@ namespace Pinetime {
   namespace Controllers {
     class Ble;
     class DateTime;
+    class HealthLog;
     class NotificationManager;
 
     class NimbleController {
@@ -49,7 +53,12 @@ namespace Pinetime {
                        Pinetime::Drivers::SpiNorFlash& spiNorFlash,
                        HeartRateController& heartRateController,
                        MotionController& motionController,
-                       FS& fs);
+                       FS& fs
+#ifdef INFINITIME_SON_BUILD
+                       ,
+                       HealthLog& healthLog
+#endif
+      );
       void Init();
       void StartAdvertising();
       int OnGAPEvent(ble_gap_event* event);
@@ -70,6 +79,12 @@ namespace Pinetime {
       Pinetime::Controllers::SimpleWeatherService& weather() {
         return weatherService;
       };
+
+#ifdef INFINITIME_SON_BUILD
+      Pinetime::Controllers::HealthLogService& healthLog() {
+        return healthLogService;
+      };
+#endif
 
       uint16_t connHandle();
       void NotifyBatteryLevel(uint8_t level);
@@ -110,6 +125,9 @@ namespace Pinetime {
       HeartRateService heartRateService;
       MotionService motionService;
       FSService fsService;
+#ifdef INFINITIME_SON_BUILD
+      HealthLogService healthLogService;
+#endif
       ServiceDiscovery serviceDiscovery;
 
       uint8_t addrType;

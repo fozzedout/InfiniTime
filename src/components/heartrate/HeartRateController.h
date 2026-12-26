@@ -13,6 +13,8 @@ namespace Pinetime {
   }
 
   namespace Controllers {
+    class HealthLog;
+
     class HeartRateController {
     public:
       enum class States : uint8_t { Stopped, NotEnoughData, NoTouch, Running };
@@ -34,11 +36,20 @@ namespace Pinetime {
 
       void SetService(Pinetime::Controllers::HeartRateService* service);
 
+#ifdef INFINITIME_SON_BUILD
+      void SetHealthLog(Controllers::HealthLog* log);
+      void OnForegroundReading(uint8_t bpm);
+      void OnBackgroundMeasurementFinished(uint8_t bpm);
+#endif
+
     private:
       Applications::HeartRateTask* task = nullptr;
       States state = States::Stopped;
       uint8_t heartRate = 0;
       Pinetime::Controllers::HeartRateService* service = nullptr;
+#ifdef INFINITIME_SON_BUILD
+      Controllers::HealthLog* healthLog = nullptr;
+#endif
     };
   }
 }

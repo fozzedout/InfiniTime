@@ -38,9 +38,14 @@
 
 #ifdef INFINITIME_SON_BUILD
 #include "components/persistence/PersistStore.h"
+#include "components/healthlog/HealthLog.h"
 #endif
 
 extern std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> NoInit_BackUpTime;
+#ifdef INFINITIME_SON_BUILD
+extern int8_t NoInit_TimeZone;
+extern int8_t NoInit_DstOffset;
+#endif
 
 namespace Pinetime {
   namespace Drivers {
@@ -134,6 +139,9 @@ namespace Pinetime {
       Pinetime::Controllers::FS& fs;
       Pinetime::Controllers::TouchHandler& touchHandler;
       Pinetime::Controllers::ButtonHandler& buttonHandler;
+#ifdef INFINITIME_SON_BUILD
+      Pinetime::Controllers::HealthLog healthLog;
+#endif
       Pinetime::Controllers::NimbleController nimbleController;
 
       static void Process(void* instance);
@@ -166,6 +174,8 @@ namespace Pinetime {
       bool persistFirmwareUpdate = false;
       bool persistFileTransfer = false;
       void PersistCommit(TickType_t now, bool force = false);
+      void UpdateHealthLog();
+      Controllers::HealthLog::Clock HealthLogClock();
 #endif
 
       void GoToRunning();

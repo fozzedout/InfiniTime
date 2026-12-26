@@ -167,9 +167,17 @@ void vApplicationStackOverflowHook(TaskHandle_t /*xTask*/, char* /*pcTaskName*/)
 */
 extern uint32_t __start_noinit_data;
 extern uint32_t __stop_noinit_data;
+#ifdef INFINITIME_SON_BUILD
+static constexpr uint32_t NoInit_MagicValue = 0xDEAD0001;
+#else
 static constexpr uint32_t NoInit_MagicValue = 0xDEAD0000;
+#endif
 uint32_t NoInit_MagicWord __attribute__((section(".noinit")));
 std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> NoInit_BackUpTime __attribute__((section(".noinit")));
+#ifdef INFINITIME_SON_BUILD
+int8_t NoInit_TimeZone __attribute__((section(".noinit")));
+int8_t NoInit_DstOffset __attribute__((section(".noinit")));
+#endif
 
 void nrfx_gpiote_evt_handler(nrfx_gpiote_pin_t pin, nrf_gpiote_polarity_t action) {
   if (pin == Pinetime::PinMap::Cst816sIrq) {
@@ -355,6 +363,9 @@ int main() {
 
   if (NoInit_MagicWord == NoInit_MagicValue) {
     dateTimeController.SetCurrentTime(NoInit_BackUpTime);
+#ifdef INFINITIME_SON_BUILD
+    dateTimeController.SetTimeZone(NoInit_TimeZone, NoInit_DstOffset);
+#endif
   } else {
     // __DATE__ is a string of the format "MMM DD YYYY", so an offset of 7 gives the start of the year
     dateTimeController.SetTime(Pinetime::Utility::CompileTimeAtoi(&__DATE__[7]), 1, 1, 0, 0, 0);
