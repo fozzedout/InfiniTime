@@ -221,28 +221,27 @@ void St7789::GateControl() {
 }
 
 void St7789::SetAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
-#ifdef INFINITIME_SON_BUILD
-  if (x0 != lastColX0 || x1 != lastColX1) {
-    WriteCommand(static_cast<uint8_t>(Commands::ColumnAddressSet));
-    uint8_t colArgs[] = {
-      static_cast<uint8_t>(x0 >> 8), // x start MSB
-      static_cast<uint8_t>(x0),      // x start LSB
-      static_cast<uint8_t>(x1 >> 8), // x end MSB
-      static_cast<uint8_t>(x1)       // x end LSB
-    };
-    WriteData(colArgs, sizeof(colArgs));
-    lastColX0 = x0;
-    lastColX1 = x1;
-  }
-#else
-  WriteCommand(static_cast<uint8_t>(Commands::ColumnAddressSet));
+  // colArgs is sent by asynchronous DMA, so it must outlive the block below.
   uint8_t colArgs[] = {
     static_cast<uint8_t>(x0 >> 8), // x start MSB
     static_cast<uint8_t>(x0),      // x start LSB
     static_cast<uint8_t>(x1 >> 8), // x end MSB
     static_cast<uint8_t>(x1)       // x end LSB
   };
-  WriteData(colArgs, sizeof(colArgs));
+#ifdef INFINITIME_SON_BUILD
+  const bool sendCols = (x0 != lastColX0 || x1 != lastColX1);
+#else
+  constexpr bool sendCols = true;
+#endif
+  if (sendCols) {
+    WriteCommand(static_cast<uint8_t>(Commands::ColumnAddressSet));
+    WriteData(colArgs, sizeof(colArgs));
+  }
+#ifdef INFINITIME_SON_BUILD
+  if (sendCols) {
+    lastColX0 = x0;
+    lastColX1 = x1;
+  }
 #endif
 
   WriteCommand(static_cast<uint8_t>(Commands::RowAddressSet));

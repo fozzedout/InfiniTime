@@ -161,11 +161,7 @@ typedef void* lv_anim_user_data_t;
 #define LV_USE_OUTLINE  0
 
 /*1: enable pattern drawing on rectangles*/
-#ifdef INFINITIME_SON_BUILD
-#define LV_USE_PATTERN  0
-#else
 #define LV_USE_PATTERN  1
-#endif
 
 /*1: enable value string drawing on rectangles*/
 #define LV_USE_VALUE_STR    0
@@ -536,11 +532,8 @@ typedef void* lv_font_user_data_t;
 #define LV_USE_ARABIC_PERSIAN_CHARS 0
 
 /*Change the built in (v)snprintf functions*/
-#ifdef INFINITIME_SON_BUILD
-#define LV_SPRINTF_CUSTOM   1
-#else
+/* newlib-nano's printf has no %hh / %ll support (Alarm and Calculator need them), so keep LVGL's own. */
 #define LV_SPRINTF_CUSTOM   0
-#endif
 #if LV_SPRINTF_CUSTOM
 #define LV_SPRINTF_INCLUDE <stdio.h>
 #define lv_snprintf     snprintf

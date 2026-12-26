@@ -47,7 +47,9 @@ namespace Pinetime {
 
       lv_disp_buf_t disp_buf_2;
 #ifdef INFINITIME_SON_BUILD
-      static constexpr uint8_t nbWriteLines = 16;
+      // 8 lines: 7.7 KB less RAM than 16 (it comes straight out of the FreeRTOS heap)
+      // for the same frame time once the Sport fonts are uncompressed.
+      static constexpr uint8_t nbWriteLines = 8;
 #else
       static constexpr uint8_t nbWriteLines = 4;
 #endif

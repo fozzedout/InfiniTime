@@ -84,8 +84,7 @@
          }
       ],
       "bpp": 4,
-      "size": 30,
-      "compress": true
+      "size": 30
    },
    "sport_status": {
       "sources": [
@@ -95,7 +94,6 @@
          }
       ],
       "bpp": 4,
-      "size": 13,
-      "compress": true
+      "size": 13
    }
 }

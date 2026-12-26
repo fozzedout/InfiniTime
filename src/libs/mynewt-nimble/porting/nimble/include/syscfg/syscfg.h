@@ -17,7 +17,8 @@
 
 #ifdef INFINITIME_SON_BUILD
 /* Son build acts as BLE peripheral/broadcaster only (Gadgetbridge connects to watch).
- * Keep the specific GATT client procedures used by CTS/ANS clients and ServiceDiscovery. */
+ * Keep the specific GATT client procedures used by CTS/ANS clients and ServiceDiscovery.
+ * Long (prepared) writes and indication confirmations stay enabled because phones use them. */
 #ifndef MYNEWT_VAL_BLE_ROLE_CENTRAL
 #define MYNEWT_VAL_BLE_ROLE_CENTRAL (0)
 #endif
@@ -50,12 +51,6 @@
 #endif
 #ifndef MYNEWT_VAL_BLE_ATT_SVR_READ_MULT
 #define MYNEWT_VAL_BLE_ATT_SVR_READ_MULT (0)
-#endif
-#ifndef MYNEWT_VAL_BLE_ATT_SVR_QUEUED_WRITE
-#define MYNEWT_VAL_BLE_ATT_SVR_QUEUED_WRITE (0)
-#endif
-#ifndef MYNEWT_VAL_BLE_ATT_SVR_INDICATE
-#define MYNEWT_VAL_BLE_ATT_SVR_INDICATE (0)
 #endif
 #ifndef MYNEWT_VAL_BLE_LL_CFG_FEAT_LE_PING
 #define MYNEWT_VAL_BLE_LL_CFG_FEAT_LE_PING (0)
