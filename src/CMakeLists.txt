@@ -378,7 +378,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Music.cpp
         displayapp/screens/Navigation.cpp
         displayapp/screens/Metronome.cpp
-        displayapp/screens/Motion.cpp
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/Motion.cpp>
         displayapp/screens/Weather.cpp
         displayapp/screens/Calculator.cpp
         displayapp/screens/FirmwareValidation.cpp
@@ -425,13 +425,13 @@ list(APPEND SOURCE_FILES
         ## Watch faces
         displayapp/screens/WatchFaceAnalog.cpp
         displayapp/screens/WatchFaceDigital.cpp
-        displayapp/screens/WatchFaceInfineat.cpp
-        displayapp/screens/WatchFaceTerminal.cpp
         displayapp/screens/WatchFacePineTimeStyle.cpp
-        displayapp/screens/WatchFaceCasioStyleG7710.cpp
-        displayapp/screens/WatchFaceNumerals.cpp
-        displayapp/screens/WatchFacePrideFlag.cpp
-        displayapp/screens/WatchFaceLegend.cpp
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceInfineat.cpp>
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceTerminal.cpp>
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceCasioStyleG7710.cpp>
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceNumerals.cpp>
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFacePrideFlag.cpp>
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceLegend.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/WatchFaceSport.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/Activity.cpp>
         $<$<BOOL:${INFINITIME_SON_BUILD}>:displayapp/screens/SportCommon.cpp>
@@ -797,6 +797,13 @@ set(COMMON_FLAGS -MP -MD -mthumb -mabi=aapcs -ftree-vrp -ffunction-sections -fda
 set(WARNING_FLAGS -Wall -Wextra -Warray-bounds=2 -Wformat=2 -Wformat-overflow=2 -Wformat-truncation=2 -Wformat-nonliteral -Wno-missing-field-initializers -Wno-unknown-pragmas -Wno-expansion-to-defined -Wreturn-type -Werror=return-type -Werror)
 set(DEBUG_FLAGS -Og -g3)
 set(RELEASE_FLAGS -Os)
+set(SON_LTO_LINK_FLAGS "")
+if(INFINITIME_SON_BUILD AND CMAKE_BUILD_TYPE STREQUAL "Release")
+  set(RELEASE_FLAGS -Oz -flto=auto)
+  set(SON_LTO_LINK_FLAGS "-Oz -flto=auto")
+  set(CMAKE_AR "${TOOLCHAIN_PATH_AND_PREFIX}gcc-ar")
+  set(CMAKE_RANLIB "${TOOLCHAIN_PATH_AND_PREFIX}gcc-ranlib")
+endif()
 set(CXX_FLAGS -fno-rtti)
 set(ASM_FLAGS -x assembler-with-cpp)
 add_definitions(-DCONFIG_GPIO_AS_PINRESET)
@@ -883,13 +890,9 @@ if (${CMAKE_BUILD_TYPE} STREQUAL "Debug")
   # add_definitions(-DMYNEWT_VAL_BLE_HS_LOG_LVL=0)
 endif()
 
-# Testing builds (son/combined) keep the logger even in Release, so there is something to read after a hang.
-# Production builds (INFINITIME_SON_BUILD off, Release) still compile it out (sdk_config.h default NRF_LOG_ENABLED 0).
-# Output goes to SEGGER RTT only: it needs an SWD debug probe; there is no BLE log transport.
-if(INFINITIME_SON_BUILD)
-  if(NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
-    add_definitions(-DNRF_LOG_ENABLED=1)
-  endif()
+# Disable SEGGER RTT / NRF_LOG in Release son builds to match production flash/RAM footprint.
+# Debug builds still enable NRF_LOG_ENABLED=1 above.
+if(INFINITIME_SON_BUILD AND ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
   add_definitions(-DNRF_LOG_BACKEND_RTT_ENABLED=1)
 endif()
 
@@ -1005,8 +1008,21 @@ target_compile_options(${EXECUTABLE_MCUBOOT_NAME} PUBLIC
 
 set_target_properties(${EXECUTABLE_MCUBOOT_NAME} PROPERTIES
         SUFFIX ".out"
-        LINK_FLAGS "-mthumb -mabi=aapcs -L ${NRF5_SDK_PATH}/modules/nrfx/mdk -T\"${NRF5_LINKER_SCRIPT_MCUBOOT}\" -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16 -Wl,--gc-sections -Wl,--print-memory-usage --specs=nano.specs -Wl,-Map=${EXECUTABLE_MCUBOOT_FILE_NAME}.map"
+        LINK_FLAGS "-mthumb -mabi=aapcs -L ${NRF5_SDK_PATH}/modules/nrfx/mdk -T\"${NRF5_LINKER_SCRIPT_MCUBOOT}\" -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16 ${SON_LTO_LINK_FLAGS} -Wl,--gc-sections -Wl,--print-memory-usage --specs=nano.specs -Wl,-Map=${EXECUTABLE_MCUBOOT_FILE_NAME}.map"
         )
+if(INFINITIME_SON_BUILD AND CMAKE_BUILD_TYPE STREQUAL "Release")
+  set_source_files_properties(
+          displayapp/screens/SportRle.cpp
+          PROPERTIES COMPILE_OPTIONS "-O3"
+  )
+  set_source_files_properties(
+          FreeRTOS/port.c
+          FreeRTOS/port_cmsis.c
+          FreeRTOS/port_cmsis_systick.c
+          stdlib.c
+          PROPERTIES COMPILE_OPTIONS "-fno-lto"
+  )
+endif()
 
 add_custom_command(TARGET ${EXECUTABLE_MCUBOOT_NAME}
         POST_BUILD

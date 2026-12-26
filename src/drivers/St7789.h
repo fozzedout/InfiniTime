@@ -99,6 +99,10 @@ namespace Pinetime {
 
       uint8_t addrWindowArgs[4];
       uint8_t verticalScrollArgs[2];
+#ifdef INFINITIME_SON_BUILD
+      uint16_t lastColX0 = 0xFFFF;
+      uint16_t lastColX1 = 0xFFFF;
+#endif
     };
   }
 }

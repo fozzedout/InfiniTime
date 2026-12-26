@@ -221,7 +221,9 @@ WatchFaceSport::~WatchFaceSport() {
 
 void WatchFaceSport::CenterLabel(lv_obj_t* label, const char* text, int centerX, int baselineY, int letterSpace) {
   const lv_font_t* font = lv_obj_get_style_text_font(label, LV_LABEL_PART_MAIN);
-  lv_obj_set_style_local_text_letter_space(label, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, letterSpace);
+  if (letterSpace != 0) {
+    lv_obj_set_style_local_text_letter_space(label, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, letterSpace);
+  }
   lv_point_t sz = {};
   _lv_txt_get_size(&sz, text, font, letterSpace, 0, LV_COORD_MAX, LV_TXT_FLAG_NONE);
   lv_obj_set_pos(label, centerX - sz.x / 2, BaselineTop(font, baselineY));
@@ -408,7 +410,6 @@ void WatchFaceSport::UpdateHeartRateTile() {
     }
     lv_label_set_text(labelHr, buf);
     CenterLabel(labelHr, buf, 184, 202);
-    lv_obj_set_style_local_text_color(labelHr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(kColourHrText));
     lastHrValid = valid;
     lastBpm = bpm;
   }

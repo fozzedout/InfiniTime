@@ -1,7 +1,9 @@
 #include "displayapp/DisplayApp.h"
 #include <libraries/log/nrf_log.h>
 #include "displayapp/screens/HeartRate.h"
+#ifndef INFINITIME_SON_BUILD
 #include "displayapp/screens/Motion.h"
+#endif
 #include "displayapp/screens/Timer.h"
 #include "displayapp/screens/Alarm.h"
 #include "components/battery/BatteryController.h"

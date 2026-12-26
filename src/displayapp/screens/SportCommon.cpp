@@ -1,7 +1,6 @@
 #ifdef INFINITIME_SON_BUILD
 #include "displayapp/screens/SportCommon.h"
 
-#include <cmath>
 #include <algorithm>
 
 namespace Pinetime {
@@ -13,6 +12,24 @@ namespace Pinetime {
           constexpr float kCenterX = 59.0f;
           constexpr float kCenterY = 181.0f;
           constexpr float kTailX = 94.0f;
+          constexpr int kArcSamples = 16;
+
+          // Precomputed (cos(theta), sin(theta)) for theta = pi - (i / 16) * (pi / 2), i = 0..16.
+          // Avoids pulling soft/libm sinf/cosf/rem_pio2 into the son build.
+          constexpr float kArcCos[kArcSamples + 1] = {
+            -1.0000000f, -0.9951847f, -0.9807853f, -0.9569403f, -0.9238795f, -0.8819213f,
+            -0.8314696f, -0.7730105f, -0.7071068f, -0.6343933f, -0.5555702f, -0.4713967f,
+            -0.3826834f, -0.2902847f, -0.1950903f, -0.0980171f,  0.0000000f,
+          };
+          constexpr float kArcSin[kArcSamples + 1] = {
+             0.0000000f,  0.0980171f,  0.1950903f,  0.2902847f,  0.3826834f,  0.4713967f,
+             0.5555702f,  0.6343933f,  0.7071068f,  0.7730105f,  0.8314696f,  0.8819213f,
+             0.9238795f,  0.9569403f,  0.9807853f,  0.9951847f,  1.0000000f,
+          };
+
+          inline lv_coord_t RoundCoord(float v) {
+            return static_cast<lv_coord_t>(v >= 0.0f ? (v + 0.5f) : (v - 0.5f));
+          }
 
           lv_obj_t* MakeLine(lv_obj_t* parent, uint8_t width, uint32_t color) {
             auto* line = lv_line_create(parent, nullptr);
@@ -67,8 +84,8 @@ namespace Pinetime {
           uint16_t count = 0;
           auto add = [&](float x, float y) {
             if (count < maxPts) {
-              const lv_coord_t ix = static_cast<lv_coord_t>(std::lround(x));
-              const lv_coord_t iy = static_cast<lv_coord_t>(std::lround(y));
+              const lv_coord_t ix = RoundCoord(x);
+              const lv_coord_t iy = RoundCoord(y);
               if (count > 0 && pts[count - 1].x == ix && pts[count - 1].y == iy) {
                 return;
               }
@@ -83,23 +100,30 @@ namespace Pinetime {
           }
           add(static_cast<float>(s.x), static_cast<float>(s.yBottom));
           float rem = d - l1;
-          const int arcSamples = 16;
           if (rem < l2) {
-            const float tEnd = rem / l2;
-            const int steps = std::max(1, static_cast<int>(std::ceil(tEnd * arcSamples)));
-            for (int i = 1; i <= steps; ++i) {
-              const float t = tEnd * static_cast<float>(i) / static_cast<float>(steps);
-              const float theta = kPi - t * (kPi * 0.5f);
-              add(kCenterX + static_cast<float>(s.radius) * std::cos(theta),
-                  kCenterY + static_cast<float>(s.radius) * std::sin(theta));
+            const float fIdx = (rem / l2) * static_cast<float>(kArcSamples);
+            int full = static_cast<int>(fIdx);
+            if (full > kArcSamples) {
+              full = kArcSamples;
+            }
+            for (int i = 1; i <= full; ++i) {
+              add(kCenterX + static_cast<float>(s.radius) * kArcCos[i],
+                  kCenterY + static_cast<float>(s.radius) * kArcSin[i]);
+            }
+            if (full < kArcSamples) {
+              const float alpha = fIdx - static_cast<float>(full);
+              if (alpha > 0.01f) {
+                const float c = kArcCos[full] + (kArcCos[full + 1] - kArcCos[full]) * alpha;
+                const float sn = kArcSin[full] + (kArcSin[full + 1] - kArcSin[full]) * alpha;
+                add(kCenterX + static_cast<float>(s.radius) * c,
+                    kCenterY + static_cast<float>(s.radius) * sn);
+              }
             }
             return count;
           }
-          for (int i = 1; i <= arcSamples; ++i) {
-            const float t = static_cast<float>(i) / static_cast<float>(arcSamples);
-            const float theta = kPi - t * (kPi * 0.5f);
-            add(kCenterX + static_cast<float>(s.radius) * std::cos(theta),
-                kCenterY + static_cast<float>(s.radius) * std::sin(theta));
+          for (int i = 1; i <= kArcSamples; ++i) {
+            add(kCenterX + static_cast<float>(s.radius) * kArcCos[i],
+                kCenterY + static_cast<float>(s.radius) * kArcSin[i]);
           }
           rem -= l2;
           if (rem > 0.01f) {
@@ -132,6 +156,9 @@ namespace Pinetime {
             return;
           }
           currentMetric = metric;
+          lastMet = -1;
+          lastFillCount = 0;
+          lastFillEnd = {};
           spec = &kBarSpecs[metric];
           trackCount = BuildBarPath(*spec, 1.0f, trackPts, sizeof(trackPts) / sizeof(trackPts[0]));
           lv_line_set_points(track, trackPts, trackCount);
@@ -163,7 +190,7 @@ namespace Pinetime {
           if (spec == nullptr) {
             return;
           }
-          const bool met = target > 0 && value >= target;
+          const int8_t met = (target > 0 && value >= target) ? 1 : 0;
           float frac = 0.0f;
           if (target > 0) {
             frac = static_cast<float>(value) / static_cast<float>(target);
@@ -171,19 +198,29 @@ namespace Pinetime {
               frac = 1.0f;
             }
           }
-          const uint32_t fillColor = met ? spec->metFill : spec->dimFill;
-          const uint32_t symbolColor = met ? spec->metSymbol : spec->dimSymbol;
-          const uint32_t tickColor = met ? spec->metTick : spec->dimTick;
-          lv_obj_set_style_local_line_color(fill, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(fillColor));
-          lv_obj_set_style_local_line_color(tick, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(tickColor));
-          SetIconColor(symbol, symbolColor);
+          if (met != lastMet) {
+            const uint32_t fillColor = met ? spec->metFill : spec->dimFill;
+            const uint32_t symbolColor = met ? spec->metSymbol : spec->dimSymbol;
+            const uint32_t tickColor = met ? spec->metTick : spec->dimTick;
+            lv_obj_set_style_local_line_color(fill, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(fillColor));
+            lv_obj_set_style_local_line_color(tick, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(tickColor));
+            SetIconColor(symbol, symbolColor);
+            lastMet = met;
+          }
 
           const uint16_t fc = BuildBarPath(*spec, frac, fillPts, sizeof(fillPts) / sizeof(fillPts[0]));
           if (fc >= 2) {
-            lv_line_set_points(fill, fillPts, fc);
-            lv_obj_set_hidden(fill, false);
-          } else {
+            const lv_point_t endPt = fillPts[fc - 1];
+            if (fc != lastFillCount || endPt.x != lastFillEnd.x || endPt.y != lastFillEnd.y) {
+              lv_line_set_points(fill, fillPts, fc);
+              lv_obj_set_hidden(fill, false);
+              lastFillCount = fc;
+              lastFillEnd = endPt;
+            }
+          } else if (lastFillCount != 0) {
             lv_obj_set_hidden(fill, true);
+            lastFillCount = 0;
+            lastFillEnd = {};
           }
         }
       }

@@ -161,7 +161,11 @@ typedef void* lv_anim_user_data_t;
 #define LV_USE_OUTLINE  0
 
 /*1: enable pattern drawing on rectangles*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_USE_PATTERN  0
+#else
 #define LV_USE_PATTERN  1
+#endif
 
 /*1: enable value string drawing on rectangles*/
 #define LV_USE_VALUE_STR    0
@@ -532,7 +536,11 @@ typedef void* lv_font_user_data_t;
 #define LV_USE_ARABIC_PERSIAN_CHARS 0
 
 /*Change the built in (v)snprintf functions*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_SPRINTF_CUSTOM   1
+#else
 #define LV_SPRINTF_CUSTOM   0
+#endif
 #if LV_SPRINTF_CUSTOM
 #define LV_SPRINTF_INCLUDE <stdio.h>
 #define lv_snprintf     snprintf
@@ -587,7 +595,11 @@ typedef void* lv_obj_user_data_t;
 #define LV_USE_BTNMATRIX     1
 
 /*Calendar (dependencies: -)*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_USE_CALENDAR 0
+#else
 #define LV_USE_CALENDAR 1
+#endif
 #if LV_USE_CALENDAR
 #define LV_CALENDAR_WEEK_STARTS_MONDAY    0
 #endif
@@ -599,7 +611,11 @@ typedef void* lv_obj_user_data_t;
 #define LV_USE_CHECKBOX       1
 
 /*Chart (dependencies: -)*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_USE_CHART    0
+#else
 #define LV_USE_CHART    1
+#endif
 #if LV_USE_CHART
 #define LV_CHART_AXIS_TICK_LABEL_MAX_LEN    256
 #endif
@@ -624,7 +640,11 @@ typedef void* lv_obj_user_data_t;
 #define LV_USE_IMG      1
 
 /*Image Button (dependencies: lv_btn*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_USE_IMGBTN   0
+#else
 #define LV_USE_IMGBTN   1
+#endif
 #if LV_USE_IMGBTN
 /*1: The imgbtn requires left, mid and right parts and the width can be set freely*/
 #define LV_IMGBTN_TILED 0
@@ -660,7 +680,11 @@ typedef void* lv_obj_user_data_t;
 #define LV_USE_LINE     1
 
 /*List (dependencies: lv_page, lv_btn, lv_label, (lv_img optionally for icons ))*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_USE_LIST     0
+#else
 #define LV_USE_LIST     1
+#endif
 #if LV_USE_LIST != 0
 /*Default animation time of focusing to a list element [ms] (0: no animation)  */
 #define LV_LIST_DEF_ANIM_TIME  100
@@ -700,7 +724,11 @@ typedef void* lv_obj_user_data_t;
 #endif
 
 /*Roller (dependencies: lv_ddlist)*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_USE_ROLLER    0
+#else
 #define LV_USE_ROLLER    1
+#endif
 #if LV_USE_ROLLER != 0
 /*Focus animation time [ms] (0: no animation)*/
 #define LV_ROLLER_DEF_ANIM_TIME     200
@@ -719,7 +747,11 @@ typedef void* lv_obj_user_data_t;
 #define LV_USE_SWITCH       1
 
 /*Text area (dependencies: lv_label, lv_page)*/
+#ifdef INFINITIME_SON_BUILD
+#define LV_USE_TEXTAREA       0
+#else
 #define LV_USE_TEXTAREA       1
+#endif
 #if LV_USE_TEXTAREA != 0
 #define LV_TEXTAREA_DEF_CURSOR_BLINK_TIME 400     /*ms*/
 #define LV_TEXTAREA_DEF_PWD_SHOW_TIME     1500    /*ms*/

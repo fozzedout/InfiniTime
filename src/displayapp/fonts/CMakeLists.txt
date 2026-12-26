@@ -1,8 +1,10 @@
 set(FONTS jetbrains_mono_42 jetbrains_mono_76 jetbrains_mono_bold_20
    jetbrains_mono_extrabold_compressed lv_font_sys_48
    open_sans_light fontawesome_weathericons)
+set(FONTS_JSON "${CMAKE_CURRENT_SOURCE_DIR}/fonts.json")
 if(INFINITIME_SON_BUILD)
    list(APPEND FONTS sport_hr sport_status)
+   set(FONTS_JSON "${CMAKE_CURRENT_SOURCE_DIR}/fonts_son.json")
 endif()
 find_program(LV_FONT_CONV "lv_font_conv" NO_CACHE REQUIRED
    HINTS "${CMAKE_SOURCE_DIR}/node_modules/.bin")
@@ -25,8 +27,8 @@ foreach(FONT ${FONTS})
       OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${FONT}.c
       COMMAND "${Python3_EXECUTABLE}" ${CMAKE_CURRENT_SOURCE_DIR}/generate.py
       --lv-font-conv "${LV_FONT_CONV}"
-      --font ${FONT} ${CMAKE_CURRENT_SOURCE_DIR}/fonts.json
-      DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fonts.json
+      --font ${FONT} ${FONTS_JSON}
+      DEPENDS ${FONTS_JSON}
       WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
    )
    add_custom_target(infinitime_fonts_${FONT}

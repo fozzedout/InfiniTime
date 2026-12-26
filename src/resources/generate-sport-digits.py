@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""Generate compiled-in RLE LVGL images for the Sport watch face digits and BPM.
+"""Generate compact compiled-in 4-bit nibble-packed RLE LVGL images for Sport digits & BPM.
 
-Reads the source PNGs src/resources/images/sport_h0..9.png, sport_m0..9.png
-and sport_bpm.png, converts them with exactly the same RGB565 + alpha byte
-mapping as lv_img_conv.py (--color-format CF_TRUE_COLOR_ALPHA
---binary-format ARGB8565_RBSWAP at 16-bit depth), and emits
-src/displayapp/screens/SportDigits.{h,cpp}.
+Reads src/resources/images/sport_h0..9.png, sport_m0..9.png, and sport_bpm.png,
+converts them with the same RGB565 + alpha byte mapping as lv_img_conv.py, and
+emits src/displayapp/screens/SportDigits.{h,cpp}.
 
-Each image is stored losslessly run-length encoded per row, with a uint16_t
-little-endian row offset table (relative to the start of the image data):
+Formats (stored in data[0], with LV_IMG_CF_USER_ENCODED_0):
+  fmt = 1 (bpm/sec): [1, c_hi, c_lo, 0] + uint16_t row_offsets[h] + nibble-RLE stream
+  fmt = 2 (minute):  [2, 0] + uint16_t row_offsets[h] + nibble-RLE stream
+                     (per-row RGB565 color from shared minuteRowColors[y])
+  fmt = 3 (hour):    [3, 0] + uint16_t row_offsets[h] + nibble-RLE stream
+                     (per-row interior RGB565 from hourRowColors[y], outline 0xEF5D)
 
-    control byte c:
-      c < 0x80  : literal run of (c + 1) pixels, followed by 3*(c+1) bytes
-      c >= 0x80 : run of (c & 0x7F) + 1 copies of the next 3-byte pixel
-
-The generator decodes its own output and checks it against the converted
-source pixels. With --bin-dir <dir> it also checks the conversion byte-for-byte
-against the littlefs .bin files (sport_*.bin) in that directory when present.
+Nibble-RLE control byte c:
+  0x00..0x3F : run of (c + 1) transparent pixels (code 0)
+  0x40..0x7F : run of ((c - 0x40) + 1) solid pixels (15 for fmt 1/2, 8 for fmt 3)
+  0x80..0xFF : literal run of ((c & 0x7F) + 1) 4-bit nibbles packed 2/byte (hi first)
 
 Run from anywhere:
-    python3 src/resources/generate-sport-digits.py [--bin-dir <dir-with-sport_*.bin>]
+    python3 src/resources/generate-sport-digits.py
 """
 
 import argparse
@@ -31,12 +30,12 @@ from pathlib import Path
 
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parent          # src/resources
-REPO = ROOT.parent.parent                        # InfiniTime
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent.parent
 IMAGES = ROOT / "images"
 SCREENS = REPO / "src" / "displayapp" / "screens"
 
-CF_TRUE_COLOR_ALPHA = 5
+OUTLINE_RGB565 = 0xEF5D
 
 
 def fail(msg):
@@ -44,16 +43,16 @@ def fail(msg):
 
 
 def classify_pixel(value, bits):
-    # Same school-rounding as src/resources/lv_img_conv.py.
     tmp = 1 << (8 - bits)
     val = int(Decimal(value / tmp).quantize(Decimal("1"), rounding=decimal.ROUND_HALF_UP)) * tmp
-    if val < 0:
-        val = 0
-    return val
+    return max(0, val)
+
+
+def unpack565(c):
+    return ((c >> 11) & 0x1F, (c >> 5) & 0x3F, c & 0x1F)
 
 
 def convert_png(path):
-    """Return (w, h, pixels) with 3 bytes/pixel: RGB565 MSB, LSB, then alpha."""
     if not path.is_file():
         fail(f"missing input image {path}")
     img = Image.open(path)
@@ -61,147 +60,164 @@ def convert_png(path):
         img = img.convert("RGBA")
     w, h = img.size
     px = img.load()
-    data = bytearray(w * h * 3)
-    i = 0
+    rows = []
     for y in range(h):
+        row = []
         for x in range(w):
             r, g, b, a = px[x, y]
             r_act = min(classify_pixel(r, 5), 0xF8)
             g_act = min(classify_pixel(g, 6), 0xFC)
             b_act = min(classify_pixel(b, 5), 0xF8)
             c16 = (r_act << 8) | (g_act << 3) | (b_act >> 3)
-            data[i] = (c16 >> 8) & 0xFF
-            data[i + 1] = c16 & 0xFF
-            data[i + 2] = a
-            i += 3
-    return w, h, bytes(data)
+            row.append((c16, a))
+        rows.append(row)
+    return w, h, rows
 
 
-def encode_row(row, w):
-    pixels = [row[i * 3:i * 3 + 3] for i in range(w)]
+def encode_nibble_rle(vals, solid_val):
     out = bytearray()
     i = 0
-    while i < w:
-        j = i + 1
-        while j < w and j - i < 128 and pixels[j] == pixels[i]:
-            j += 1
-        run = j - i
-        if run >= 2:
-            out.append(0x80 | (run - 1))
-            out.extend(pixels[i])
+    n = len(vals)
+    while i < n:
+        if vals[i] == 0:
+            j = i + 1
+            while j < n and j - i < 64 and vals[j] == 0:
+                j += 1
+            out.append((j - i) - 1)
+            i = j
+        elif vals[i] == solid_val:
+            j = i + 1
+            while j < n and j - i < 64 and vals[j] == solid_val:
+                j += 1
+            out.append(0x40 | ((j - i) - 1))
             i = j
         else:
             start = i
-            i += 1
-            while i < w and i - start < 128:
-                if i + 1 < w and pixels[i] == pixels[i + 1]:
-                    break
+            while i < n and i - start < 128 and vals[i] != 0 and vals[i] != solid_val:
                 i += 1
-            n = i - start
-            out.append(n - 1)
-            for k in range(start, i):
-                out.extend(pixels[k])
+            k = i - start
+            out.append(0x80 | (k - 1))
+            for m in range(start, i, 2):
+                hi = vals[m] & 0x0F
+                lo = (vals[m + 1] & 0x0F) if (m + 1 < i) else 0
+                out.append((hi << 4) | lo)
     return bytes(out)
 
 
-def encode_image(w, h, pixels):
-    rows = []
-    for y in range(h):
-        row = pixels[y * w * 3:(y + 1) * w * 3]
-        rows.append(encode_row(row, w))
-    offset = 2 * h
-    offsets = []
-    for row in rows:
-        if offset > 0xFFFF:
-            fail(f"image row offset {offset} does not fit uint16_t")
-        offsets.append(offset)
-        offset += len(row)
-    data = bytearray()
-    for off in offsets:
+def build_row_palette(all_images):
+    h = max(ih for _, ih, _ in all_images)
+    counts = [{} for _ in range(h)]
+    for _, ih, rows in all_images:
+        for y in range(ih):
+            for c, a in rows[y]:
+                if a == 255:
+                    counts[y][c] = counts[y].get(c, 0) + 1
+    return [max(counts[y].items(), key=lambda kv: kv[1])[0] if counts[y] else 0 for y in range(h)]
+
+
+def pack_rows(header, h, encoded_rows):
+    off = len(header) + 2 * h
+    data = bytearray(header)
+    for r in encoded_rows:
         data.extend(struct.pack("<H", off))
-    for row in rows:
-        data.extend(row)
+        off += len(r)
+    for r in encoded_rows:
+        data.extend(r)
     return bytes(data)
 
 
-def decode_image(data, w, h):
-    """Mirror of the C++ SportRle decoder; used for the generator self-check."""
-    if len(data) < 2 * h:
-        fail("encoded data shorter than row offset table")
-    out = bytearray()
+def encode_fmt1_solid(w, h, rows):
+    color = 0
+    found = False
+    for row in rows:
+        for c, a in row:
+            if a > 0:
+                color = c
+                found = True
+                break
+        if found:
+            break
+    header = bytes([1, (color >> 8) & 0xFF, color & 0xFF, 0])
+    encoded_rows = [encode_nibble_rle([(a + 8) // 17 for _, a in row], 15) for row in rows]
+    return pack_rows(header, h, encoded_rows)
+
+
+def encode_fmt2_minute(w, h, rows):
+    header = bytes([2, 0])
+    encoded_rows = [encode_nibble_rle([(a + 8) // 17 for _, a in row], 15) for row in rows]
+    return pack_rows(header, h, encoded_rows)
+
+
+def encode_fmt3_hour(w, h, rows, palette):
+    or_, og, ob = unpack565(OUTLINE_RGB565)
+    header = bytes([3, 0])
+    encoded_rows = []
+    max_err = (0, 0, 0)
+    sum_err = 0
+    blended_px = 0
     for y in range(h):
-        off = struct.unpack_from("<H", data, 2 * y)[0]
-        if off < 2 * h or off >= len(data):
-            fail(f"row {y} offset {off} out of range ({len(data)} bytes)")
-        p = off
-        row = bytearray()
-        col = 0
-        while col < w:
-            if p >= len(data):
-                fail(f"row {y} truncated at column {col}")
-            ctrl = data[p]
-            p += 1
-            if ctrl & 0x80:
-                n = (ctrl & 0x7F) + 1
-                if p + 3 > len(data) or col + n > w:
-                    fail(f"row {y} bad pixel run at column {col}")
-                row.extend(data[p:p + 3] * n)
-                p += 3
-                col += n
+        ir, ig, ib = unpack565(palette[y])
+        stream = []
+        for c, a in rows[y]:
+            if a == 0:
+                stream.append(0)
+            elif a < 255:
+                q = (a * 7 + 127) // 255
+                if q < 1:
+                    q = 1
+                elif q > 7:
+                    q = 7
+                stream.append(q)
+            elif c == palette[y]:
+                stream.append(8)
             else:
-                n = ctrl + 1
-                if p + n * 3 > len(data) or col + n > w:
-                    fail(f"row {y} bad literal run at column {col}")
-                row.extend(data[p:p + n * 3])
-                p += n * 3
-                col += n
-        out.extend(row)
-    return bytes(out)
+                cr, cg, cb = unpack565(c)
+                best_t = 1
+                best_d = 1e9
+                for t in range(1, 8):
+                    rr = ir + ((or_ - ir) * t + 3) // 7
+                    rg = ig + ((og - ig) * t + 3) // 7
+                    rb = ib + ((ob - ib) * t + 3) // 7
+                    dist = (cr - rr) ** 2 + (cg - rg) ** 2 + (cb - rb) ** 2
+                    if dist < best_d:
+                        best_d = dist
+                        best_t = t
+                rr = ir + ((or_ - ir) * best_t + 3) // 7
+                rg = ig + ((og - ig) * best_t + 3) // 7
+                rb = ib + ((ob - ib) * best_t + 3) // 7
+                er, eg, eb = abs(cr - rr), abs(cg - rg), abs(cb - rb)
+                max_err = (max(max_err[0], er), max(max_err[1], eg), max(max_err[2], eb))
+                sum_err += er + eg + eb
+                blended_px += 1
+                stream.append(8 + best_t)
+        encoded_rows.append(encode_nibble_rle(stream, 8))
+    return pack_rows(header, h, encoded_rows), max_err, sum_err, blended_px
 
 
-def verify_against_bin(bin_dir, name, w, h, pixels):
-    path = bin_dir / f"{name}.bin"
-    if not path.is_file():
-        return None
-    raw = path.read_bytes()
-    if len(raw) < 4:
-        fail(f"{path}: shorter than the 4-byte LVGL header")
-    header = struct.unpack_from("<I", raw, 0)[0]
-    cf = header & 0x1F
-    wb = (header >> 10) & 0x7FF
-    hb = (header >> 21) & 0x7FF
-    if cf != CF_TRUE_COLOR_ALPHA or wb != w or hb != h:
-        fail(f"{path}: header mismatch cf={cf} {wb}x{hb}, expected {CF_TRUE_COLOR_ALPHA} {w}x{h}")
-    if raw[4:] != pixels:
-        for i, (a, b) in enumerate(zip(raw[4:], pixels)):
-            if a != b:
-                byte_off = i
-                px = byte_off // 3
-                fail(f"{path}: payload differs at byte {byte_off} "
-                     f"(pixel {px % w},{px // w}, channel {byte_off % 3}): bin={a} converted={b}")
-        fail(f"{path}: payload length {len(raw) - 4} != converted {len(pixels)}")
-    return len(pixels)
-
-
-def emit(images):
-    header = """#pragma once
+def emit(hour_imgs, hour_palette, min_imgs, min_palette, bpm_img):
+    header = f"""#pragma once
 // GENERATED by src/resources/generate-sport-digits.py -- do not edit by hand.
-// Son-build Sport watch face compiled-in hour/minute/bpm images (RLED, LV_IMG_CF_USER_ENCODED_0).
+// Son-build Sport watch face compiled-in 4-bit nibble-RLE hour/minute/bpm images.
 
 #ifdef INFINITIME_SON_BUILD
 #include <lvgl/lvgl.h>
+#include <cstdint>
 
-namespace Pinetime {
-  namespace Applications {
-    namespace Screens {
-      namespace SportDigits {
+namespace Pinetime {{
+  namespace Applications {{
+    namespace Screens {{
+      namespace SportDigits {{
+        static constexpr uint8_t kHourRows = {len(hour_palette)};
+        static constexpr uint8_t kMinuteRows = {len(min_palette)};
+        extern const uint16_t hourRowColors[{len(hour_palette)}];
+        extern const uint16_t minuteRowColors[{len(min_palette)}];
         extern const lv_img_dsc_t hourDigitImgs[10];
         extern const lv_img_dsc_t minuteDigitImgs[10];
         extern const lv_img_dsc_t bpmImg;
-      }
-    }
-  }
-}
+      }}
+    }}
+  }}
+}}
 #endif
 """
     (SCREENS / "SportDigits.h").write_text(header)
@@ -217,8 +233,19 @@ namespace Pinetime {
         "  namespace Applications {",
         "    namespace Screens {",
         "      namespace SportDigits {",
+        f"const uint16_t hourRowColors[{len(hour_palette)}] = {{",
     ]
-    for name, w, h, encoded in images:
+    for i in range(0, len(hour_palette), 8):
+        cpp.append("  " + ", ".join(f"0x{c:04X}" for c in hour_palette[i:i + 8]) + ",")
+    cpp.append("};")
+    cpp.append("")
+    cpp.append(f"const uint16_t minuteRowColors[{len(min_palette)}] = {{")
+    for i in range(0, len(min_palette), 8):
+        cpp.append("  " + ", ".join(f"0x{c:04X}" for c in min_palette[i:i + 8]) + ",")
+    cpp.append("};")
+    cpp.append("")
+
+    for name, w, h, encoded in hour_imgs + min_imgs + [bpm_img]:
         cpp.append(f"static const uint8_t {name}Data[] = {{")
         for i in range(0, len(encoded), 16):
             cpp.append("  " + ", ".join(str(b) for b in encoded[i:i + 16]) + ",")
@@ -236,13 +263,12 @@ namespace Pinetime {
         cpp.append("};")
         cpp.append("")
 
-    emit_descriptor_array("hourDigitImgs", images[0:10])
-    emit_descriptor_array("minuteDigitImgs", images[10:20])
-    bpm = images[20]
+    emit_descriptor_array("hourDigitImgs", hour_imgs)
+    emit_descriptor_array("minuteDigitImgs", min_imgs)
     cpp.extend([
         "const lv_img_dsc_t bpmImg = {",
-        f"  {{LV_IMG_CF_USER_ENCODED_0, 0, 0, {bpm[1]}, {bpm[2]}}},",
-        f"  {len(bpm[3])},",
+        f"  {{LV_IMG_CF_USER_ENCODED_0, 0, 0, {bpm_img[1]}, {bpm_img[2]}}},",
+        f"  {len(bpm_img[3])},",
         "  bpmData,",
         "};",
         "      }",
@@ -256,43 +282,40 @@ namespace Pinetime {
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Generate compiled-in RLE Sport digit/BPM images")
-    ap.add_argument("--bin-dir", type=Path, default=None,
-                    help="optional directory with sport_*.bin files to verify conversion byte-exactly")
-    args = ap.parse_args()
+    parser = argparse.ArgumentParser(description="Generate 4-bit nibble-RLE Sport digit/BPM images")
+    parser.parse_args()
 
-    sources = (
-        [(f"hourDigit{d}", f"sport_h{d}") for d in range(10)] +
-        [(f"minuteDigit{d}", f"sport_m{d}") for d in range(10)] +
-        [("bpm", "sport_bpm")]
-    )
-    images = []
-    total_encoded = 0
-    total_raw = 0
-    verified_bins = 0
-    for var_name, src_name in sources:
-        w, h, pixels = convert_png(IMAGES / f"{src_name}.png")
-        encoded = encode_image(w, h, pixels)
-        decoded = decode_image(encoded, w, h)
-        if decoded != pixels:
-            fail(f"self-check failed for {src_name}: RLE round-trip differs")
-        if args.bin_dir is not None:
-            checked = verify_against_bin(args.bin_dir, src_name, w, h, pixels)
-            if checked is not None:
-                verified_bins += 1
-        images.append((var_name, w, h, encoded))
-        total_encoded += len(encoded)
-        total_raw += len(pixels)
+    hour_raw = [convert_png(IMAGES / f"sport_h{d}.png") for d in range(10)]
+    min_raw = [convert_png(IMAGES / f"sport_m{d}.png") for d in range(10)]
+    bpm_raw = convert_png(IMAGES / "sport_bpm.png")
 
-    emit(images)
+    hour_palette = build_row_palette(hour_raw)
+    min_palette = build_row_palette(min_raw)
 
-    print("Generated SportDigits.h / SportDigits.cpp from", IMAGES)
-    for var_name, w, h, encoded in images:
-        print(f"  {var_name}: {w}x{h}, encoded {len(encoded)} bytes")
-    print(f"  total raw: {total_raw} bytes, total encoded: {total_encoded} bytes")
-    print(f"  self-check: all {len(images)} images decode back to the converted source pixels")
-    if args.bin_dir is not None:
-        print(f"  byte-exact .bin verification: {verified_bins} files matched in {args.bin_dir}")
+    hour_imgs = []
+    max_err = (0, 0, 0)
+    sum_err = 0
+    blended_px = 0
+    for d, (w, h, rows) in enumerate(hour_raw):
+        enc, er, se, bp = encode_fmt3_hour(w, h, rows, hour_palette)
+        max_err = (max(max_err[0], er[0]), max(max_err[1], er[1]), max(max_err[2], er[2]))
+        sum_err += se
+        blended_px += bp
+        hour_imgs.append((f"hourDigit{d}", w, h, enc))
+
+    min_imgs = [(f"minuteDigit{d}", w, h, encode_fmt2_minute(w, h, rows)) for d, (w, h, rows) in enumerate(min_raw)]
+    bpm_img = ("bpm", bpm_raw[0], bpm_raw[1], encode_fmt1_solid(*bpm_raw))
+
+    emit(hour_imgs, hour_palette, min_imgs, min_palette, bpm_img)
+
+    h_tot = sum(len(x[3]) for x in hour_imgs) + 2 * len(hour_palette)
+    m_tot = sum(len(x[3]) for x in min_imgs) + 2 * len(min_palette)
+    b_tot = len(bpm_img[3])
+    print("Generated 4-bit nibble-RLE SportDigits.h / SportDigits.cpp")
+    print(f"  hour digits + palette:   {h_tot} bytes (max blended RGB565 err={max_err}, mean={sum_err/max(1,blended_px):.2f})")
+    print(f"  minute digits + palette: {m_tot} bytes")
+    print(f"  bpm:                     {b_tot} bytes")
+    print(f"  total data+palettes:     {h_tot + m_tot + b_tot} bytes")
 
 
 if __name__ == "__main__":

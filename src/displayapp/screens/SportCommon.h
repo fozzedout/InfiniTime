@@ -63,6 +63,9 @@ namespace Pinetime {
           lv_point_t fillPts[24] = {};
           lv_point_t tickPts[2] = {};
           uint16_t trackCount = 0;
+          uint16_t lastFillCount = 0;
+          lv_point_t lastFillEnd = {};
+          int8_t lastMet = -1;
           uint8_t currentMetric = 0xFF;
           bool highlighted = false;
 

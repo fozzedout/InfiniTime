@@ -11,6 +11,10 @@ St7789::St7789(Spi& spi, uint8_t pinDataCommand, uint8_t pinReset) : spi {spi}, 
 }
 
 void St7789::Init() {
+#ifdef INFINITIME_SON_BUILD
+  lastColX0 = 0xFFFF;
+  lastColX1 = 0xFFFF;
+#endif
   nrf_gpio_cfg_output(pinDataCommand);
   nrf_gpio_cfg_output(pinReset);
   nrf_gpio_pin_set(pinReset);
@@ -217,6 +221,20 @@ void St7789::GateControl() {
 }
 
 void St7789::SetAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+#ifdef INFINITIME_SON_BUILD
+  if (x0 != lastColX0 || x1 != lastColX1) {
+    WriteCommand(static_cast<uint8_t>(Commands::ColumnAddressSet));
+    uint8_t colArgs[] = {
+      static_cast<uint8_t>(x0 >> 8), // x start MSB
+      static_cast<uint8_t>(x0),      // x start LSB
+      static_cast<uint8_t>(x1 >> 8), // x end MSB
+      static_cast<uint8_t>(x1)       // x end LSB
+    };
+    WriteData(colArgs, sizeof(colArgs));
+    lastColX0 = x0;
+    lastColX1 = x1;
+  }
+#else
   WriteCommand(static_cast<uint8_t>(Commands::ColumnAddressSet));
   uint8_t colArgs[] = {
     static_cast<uint8_t>(x0 >> 8), // x start MSB
@@ -225,6 +243,7 @@ void St7789::SetAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
     static_cast<uint8_t>(x1)       // x end LSB
   };
   WriteData(colArgs, sizeof(colArgs));
+#endif
 
   WriteCommand(static_cast<uint8_t>(Commands::RowAddressSet));
   uint8_t rowArgs[] = {
@@ -302,6 +321,10 @@ void St7789::Sleep() {
 }
 
 void St7789::Wakeup() {
+#ifdef INFINITIME_SON_BUILD
+  lastColX0 = 0xFFFF;
+  lastColX1 = 0xFFFF;
+#endif
   nrf_gpio_cfg_output(pinDataCommand);
   SleepOut();
   VerticalScrollStartAddress(verticalScrollingStartAddress);

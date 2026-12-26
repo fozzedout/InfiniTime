@@ -308,6 +308,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       _lv_style_list_add_style(list, &style_slider_knob);
       break;
 
+#if LV_USE_LIST
     case LV_THEME_LIST:
       lv_obj_clean_style_list(obj, LV_LIST_PART_BG);
       list = lv_obj_get_style_list(obj, LV_LIST_PART_BG);
@@ -326,6 +327,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       list = lv_obj_get_style_list(obj, LV_BTN_PART_MAIN);
       _lv_style_list_add_style(list, &style_list_btn);
       break;
+#endif
 
     case LV_THEME_ARC:
       lv_obj_clean_style_list(obj, LV_ARC_PART_BG);
@@ -395,12 +397,14 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       _lv_style_list_add_style(list, &style_lmeter);
       break;
 
+#if LV_USE_CHART
     case LV_THEME_CHART:
       lv_obj_clean_style_list(obj, LV_CHART_PART_SERIES);
       list = lv_obj_get_style_list(obj, LV_CHART_PART_SERIES);
       _lv_style_list_add_style(list, &style_btn);
       _lv_style_list_add_style(list, &style_chart_serie);
       break;
+#endif
 
     case LV_THEME_CHECKBOX:
       list = lv_obj_get_style_list(obj, LV_CHECKBOX_PART_BG);
