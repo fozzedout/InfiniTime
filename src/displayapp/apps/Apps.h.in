@@ -54,6 +54,8 @@ namespace Pinetime {
     enum class WatchFace : uint8_t {
       Digital,
       Analog,
+      // Not built in the son build; kept so stored values do not shift.
+      // A stored PineTimeStyle falls back to the first built face.
       PineTimeStyle,
       Terminal,
       Infineat,

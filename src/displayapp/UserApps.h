@@ -10,11 +10,11 @@
 #include "displayapp/screens/ApplicationList.h"
 #include "displayapp/screens/WatchFaceDigital.h"
 #include "displayapp/screens/WatchFaceAnalog.h"
-#include "displayapp/screens/WatchFacePineTimeStyle.h"
 #ifdef INFINITIME_SON_BUILD
 #include "displayapp/screens/WatchFaceSport.h"
 #include "displayapp/screens/Activity.h"
 #else
+#include "displayapp/screens/WatchFacePineTimeStyle.h"
 #include "displayapp/screens/WatchFaceCasioStyleG7710.h"
 #include "displayapp/screens/WatchFaceInfineat.h"
 #include "displayapp/screens/WatchFaceTerminal.h"

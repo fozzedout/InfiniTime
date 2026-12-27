@@ -29,7 +29,7 @@ elseif(INFINITIME_SON_BUILD)
     set(DEFAULT_WATCHFACE_TYPES "WatchFace::Sport")
     set(DEFAULT_WATCHFACE_TYPES "${DEFAULT_WATCHFACE_TYPES}, WatchFace::Digital")
     set(DEFAULT_WATCHFACE_TYPES "${DEFAULT_WATCHFACE_TYPES}, WatchFace::Analog")
-    set(DEFAULT_WATCHFACE_TYPES "${DEFAULT_WATCHFACE_TYPES}, WatchFace::PineTimeStyle")
+    # PineTimeStyle is left out because selecting it froze and rebooted the watch.
     set(WATCHFACE_TYPES "${DEFAULT_WATCHFACE_TYPES}" CACHE STRING "List of watch faces to build into the firmware")
 else()
     set(DEFAULT_WATCHFACE_TYPES "WatchFace::Digital")

@@ -425,7 +425,7 @@ list(APPEND SOURCE_FILES
         ## Watch faces
         displayapp/screens/WatchFaceAnalog.cpp
         displayapp/screens/WatchFaceDigital.cpp
-        displayapp/screens/WatchFacePineTimeStyle.cpp
+        $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFacePineTimeStyle.cpp>
         $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceInfineat.cpp>
         $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceTerminal.cpp>
         $<$<NOT:$<BOOL:${INFINITIME_SON_BUILD}>>:displayapp/screens/WatchFaceCasioStyleG7710.cpp>
