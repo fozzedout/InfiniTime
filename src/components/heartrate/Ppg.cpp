@@ -180,9 +180,10 @@ int Ppg::HeartRate() {
   }
   enoughData = true;
   int hr = 0;
-  const bool reset = resetSpectralAvg;
+  // Cleared after processing on purpose: a rejected spectrum stays in the average.
+  // Dropping it triples the false readings on pure noise.
+  hr = ProcessHeartRate(resetSpectralAvg);
   resetSpectralAvg = false;
-  hr = ProcessHeartRate(reset);
   // Make room for overlapWindow number of new samples
   for (int idx = 0; idx < dataLength - overlapWindow; idx++) {
     dataHRS[idx] = dataHRS[idx + overlapWindow];
