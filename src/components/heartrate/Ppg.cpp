@@ -24,8 +24,8 @@ namespace {
     return (pointY0 * (1 - mu) + pointY1 * mu);
   }
 
-  float PeakSearch(float* xVals, float* yVals, float threshold, float& width, float start, float end, int length) {
-    int peaks = 0;
+  float PeakSearch(float* xVals, float* yVals, float threshold, float& width, float start, float end, int length, int& peaks) {
+    peaks = 0;
     bool enabled = false;
     float minBin = 0.0f;
     float maxBin = 0.0f;
@@ -172,8 +172,12 @@ int8_t Ppg::Preprocess(uint16_t hrs, uint16_t als) {
 
 int Ppg::HeartRate() {
   freshPeak = false;
+  lastAnalysis = Analysis::None;
   if (dataIndex < dataLength) {
     if (!enoughData) {
+      if (dataIndex % overlapWindow == 0) {
+        lastAnalysis = Analysis::NotEnoughData;
+      }
       return -2;
     }
     return 0;
@@ -241,6 +245,7 @@ int Ppg::ProcessHeartRate(bool init) {
   peakLocation = 0.0f;
   float threshold = peakDetectionThreshold;
   float peakWidth = 0.0f;
+  int peaks = 0;
   int specLen = spectrum.size();
   float max = SpectrumMax(spectrum, hrROIbegin, hrROIend);
   float signalToNoiseRatio = SignalToNoise(spectrum, hrROIbegin, hrROIend, max);
@@ -256,7 +261,8 @@ int Ppg::ProcessHeartRate(bool init) {
                               peakWidth,
                               static_cast<float>(hrROIbegin),
                               static_cast<float>(hrROIend),
-                              specLen);
+                              specLen,
+                              peaks);
     peakLocation *= freqResolution;
   }
   // Peak too wide? (broad spectrum noise or large, rapid HR change)
@@ -273,6 +279,13 @@ int Ppg::ProcessHeartRate(bool init) {
   }
   // Get current average HR. If HR reduced to zero, return -1 (reset) else HR
   freshPeak = peakLocation > 0.0f;
+  if (freshPeak) {
+    lastAnalysis = Analysis::Accepted;
+  } else if (peaks > 1 || peakWidth > maxPeakWidth) {
+    lastAnalysis = Analysis::Ambiguous;
+  } else {
+    lastAnalysis = Analysis::NoPeak;
+  }
   peakLocation = HeartRateAverage(peakLocation);
   int rtn = -1;
   if (peakLocation == 0.0f && lastPeakLocation > 0.0f) {

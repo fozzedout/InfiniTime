@@ -263,6 +263,9 @@ void HeartRateTask::StartMeasurement() {
   holdingReading = false;
   consecutiveReadFailures = 0;
   missedSamples = 0;
+#ifdef INFINITIME_SON_BUILD
+  sensorResetCounted = false;
+#endif
   count = 0;
   measurementStartTime = xTaskGetTickCount();
 #ifdef INFINITIME_POWER_LOG
@@ -301,6 +304,11 @@ void HeartRateTask::HandleSensorData() {
     if (state == States::ForegroundMeasuring && valueCurrentlyShown && (time - holdStartTime) < readingHoldLimit) {
       holdingReading = true;
     } else {
+#ifdef INFINITIME_SON_BUILD
+      if (state == States::ForegroundMeasuring && valueCurrentlyShown) {
+        controller.CountForeground(Controllers::HealthLog::HrCounter::HoldExpired);
+      }
+#endif
       controller.Update(shownState, 0);
       valueCurrentlyShown = false;
       holdingReading = false;
@@ -323,6 +331,12 @@ void HeartRateTask::HandleSensorData() {
   // The FFT needs evenly spaced samples: a longer gap means starting a new window
   if (missedSamples > maxBridgedSamples) {
     ppg.Reset(true);
+#ifdef INFINITIME_SON_BUILD
+    if (state == States::ForegroundMeasuring && !sensorResetCounted) {
+      controller.CountForeground(Controllers::HealthLog::HrCounter::SensorReset);
+      sensorResetCounted = true;
+    }
+#endif
     DropReading(Controllers::HeartRateController::States::NotEnoughData, now);
   }
 
@@ -331,14 +345,39 @@ void HeartRateTask::HandleSensorData() {
       ppg.BridgeMissedSample(sensorData->hrs);
     }
     missedSamples = 0;
+#ifdef INFINITIME_SON_BUILD
+    sensorResetCounted = false;
+#endif
     consecutiveReadFailures = 0;
     const int8_t ambient = ppg.Preprocess(sensorData->hrs, sensorData->als);
     if (ambient > 0) {
       // Contact lost: reset all DAQ buffers
       ppg.Reset(true);
+#ifdef INFINITIME_SON_BUILD
+      if (state == States::ForegroundMeasuring) {
+        controller.CountForeground(Controllers::HealthLog::HrCounter::SensorReset);
+      }
+#endif
       DropReading(Controllers::HeartRateController::States::NotEnoughData, now);
     } else {
       bpm = ppg.HeartRate();
+#ifdef INFINITIME_SON_BUILD
+      if (state == States::ForegroundMeasuring) {
+        switch (ppg.LastAnalysis()) {
+          case Controllers::Ppg::Analysis::NoPeak:
+            controller.CountForeground(Controllers::HealthLog::HrCounter::NoPeak);
+            break;
+          case Controllers::Ppg::Analysis::Ambiguous:
+            controller.CountForeground(Controllers::HealthLog::HrCounter::Ambiguous);
+            break;
+          case Controllers::Ppg::Analysis::NotEnoughData:
+            controller.CountForeground(Controllers::HealthLog::HrCounter::NotEnoughData);
+            break;
+          default:
+            break;
+        }
+      }
+#endif
     }
   }
 
@@ -391,11 +430,19 @@ void HeartRateTask::HandleSensorData() {
       lastMeasurementTime = now;
 #ifdef INFINITIME_SON_BUILD
       controller.OnForegroundReading(static_cast<uint8_t>(bpm));
+      if (state == States::ForegroundMeasuring) {
+        controller.CountForeground(Controllers::HealthLog::HrCounter::Accepted);
+      }
 #endif
     }
     return;
   }
   if (holdingReading && (now - holdStartTime) >= readingHoldLimit) {
+#ifdef INFINITIME_SON_BUILD
+    if (state == States::ForegroundMeasuring) {
+      controller.CountForeground(Controllers::HealthLog::HrCounter::HoldExpired);
+    }
+#endif
     controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
     valueCurrentlyShown = false;
     holdingReading = false;

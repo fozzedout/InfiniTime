@@ -95,6 +95,17 @@ namespace Pinetime {
       backgroundResult.store(static_cast<uint16_t>(0x100u | bpm), std::memory_order_relaxed);
     }
 
+    void HealthLog::CountForeground(HrCounter counter) {
+      auto& slot = hrCounters[static_cast<uint8_t>(counter)];
+      uint32_t value = slot.load(std::memory_order_relaxed);
+      while (value < 0xFFFFFFu) {
+        const uint32_t next = value + 1u;
+        if (slot.compare_exchange_weak(value, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
+          return;
+        }
+      }
+    }
+
     void HealthLog::OnPhoneRequest() {
       requestReceived.store(true, std::memory_order_release);
     }
@@ -116,6 +127,10 @@ namespace Pinetime {
       ackReceived.store(false, std::memory_order_relaxed);
       requestReceived.store(false, std::memory_order_relaxed);
       phoneGone.store(false, std::memory_order_relaxed);
+      for (uint8_t i = 0; i < hrCounterCount; ++i) {
+        hrCounters[i].store(0, std::memory_order_relaxed);
+        hrSnapshot[i] = 0;
+      }
       ClearSlots();
       pendingCount = 0;
       bootTag = 0;
@@ -475,15 +490,37 @@ namespace Pinetime {
       segmentCount = kept;
     }
 
+    bool HealthLog::CountersDiffer() const {
+      for (uint8_t i = 0; i < hrCounterCount; ++i) {
+        if (hrCounters[i].load(std::memory_order_relaxed) != hrSnapshot[i]) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     bool HealthLog::Flush(FS& fs, const Clock& clock) {
-      if (pendingCount == 0) {
+      std::array<uint32_t, hrCounterCount> snapshot {};
+      for (uint8_t i = 0; i < hrCounterCount; ++i) {
+        snapshot[i] = hrCounters[i].load(std::memory_order_relaxed);
+      }
+      bool countersChanged = false;
+      for (uint8_t i = 0; i < hrCounterCount; ++i) {
+        if (snapshot[i] != hrSnapshot[i]) {
+          countersChanged = true;
+          break;
+        }
+      }
+      uint8_t counterRowsLeft = countersChanged ? 3 : 0;
+      uint8_t counterRowsWritten = 0;
+      if (pendingCount == 0 && counterRowsLeft == 0) {
         return true;
       }
       if (!clock.valid) {
         return false;
       }
 
-      while (pendingCount > 0) {
+      while (pendingCount > 0 || counterRowsLeft > 0) {
         bool newSegment = false;
         uint16_t freeRecords = 0;
         uint32_t base = 0;
@@ -521,12 +558,14 @@ namespace Pinetime {
           }
         }
 
-        uint8_t batch = pendingCount;
-        if (batch > freeRecords) {
-          batch = static_cast<uint8_t>(freeRecords);
-        }
+        const uint8_t pendingInBatch =
+          pendingCount < freeRecords ? pendingCount : static_cast<uint8_t>(freeRecords);
+        const uint16_t remainingFree = static_cast<uint16_t>(freeRecords - pendingInBatch);
+        const uint8_t counterInBatch =
+          counterRowsLeft < remainingFree ? counterRowsLeft : static_cast<uint8_t>(remainingFree);
+        const uint8_t batch = static_cast<uint8_t>(pendingInBatch + counterInBatch);
 
-        for (uint8_t i = 0; i < batch; ++i) {
+        for (uint8_t i = 0; i < pendingInBatch; ++i) {
           const Pending& p = pending[i];
           const uint32_t epoch = clock.utc - (clock.uptime - p.uptime);
           uint8_t* rec = writeBuffer.data() + static_cast<uint16_t>(i) * recordBytes;
@@ -540,6 +579,19 @@ namespace Pinetime {
             rec[4] = p.bpm;
             WriteU16(rec + 5, p.steps);
           }
+          rec[7] = Crc8(rec, 7);
+        }
+        for (uint8_t i = 0; i < counterInBatch; ++i) {
+          const uint8_t pair = static_cast<uint8_t>(counterRowsWritten + i);
+          const uint32_t first = snapshot[2 * pair] & 0xFFFFFFu;
+          const uint32_t second = snapshot[2 * pair + 1] & 0xFFFFFFu;
+          const uint32_t tag = 0xC0000000u | (static_cast<uint32_t>(pair) << 24) | first;
+          uint8_t* rec =
+            writeBuffer.data() + static_cast<uint16_t>(pendingInBatch + i) * recordBytes;
+          WriteU32(rec, tag);
+          rec[4] = static_cast<uint8_t>(second);
+          rec[5] = static_cast<uint8_t>(second >> 8);
+          rec[6] = static_cast<uint8_t>(second >> 16);
           rec[7] = Crc8(rec, 7);
         }
 
@@ -578,10 +630,15 @@ namespace Pinetime {
           segments[segmentCount - 1].count = static_cast<uint16_t>(segments[segmentCount - 1].count + batch);
         }
         nextSeq += batch;
-        for (uint8_t i = batch; i < pendingCount; ++i) {
-          pending[i - batch] = pending[i];
+        for (uint8_t i = pendingInBatch; i < pendingCount; ++i) {
+          pending[i - pendingInBatch] = pending[i];
         }
-        pendingCount = static_cast<uint8_t>(pendingCount - batch);
+        pendingCount = static_cast<uint8_t>(pendingCount - pendingInBatch);
+        counterRowsLeft = static_cast<uint8_t>(counterRowsLeft - counterInBatch);
+        counterRowsWritten = static_cast<uint8_t>(counterRowsWritten + counterInBatch);
+        if (counterRowsWritten == 3) {
+          hrSnapshot = snapshot;
+        }
       }
       return true;
     }
@@ -727,7 +784,10 @@ namespace Pinetime {
         }
       }
 
-      const bool flushAllowed = pendingCount > 0 && clock.valid && clockHeldValid && clock.uptime >= retryAt;
+      const bool request = requestReceived.exchange(false, std::memory_order_acq_rel);
+      const bool countersPending = CountersDiffer();
+      const bool flushAllowed = (pendingCount > 0 || (request && countersPending)) && clock.valid && clockHeldValid &&
+                                clock.uptime >= retryAt;
       bool flushedNew = false;
       if (flushAllowed) {
         const uint8_t before = pendingCount;
@@ -735,7 +795,6 @@ namespace Pinetime {
         flushedNew = pendingCount < before;
       }
 
-      const bool request = requestReceived.exchange(false, std::memory_order_acq_rel);
       bool build = false;
       if (request) {
         streaming = true;

@@ -19,6 +19,12 @@ namespace Pinetime {
       void Reset(bool resetDaqBuffer);
       void BridgeMissedSample(uint16_t nextHrs);
 
+      enum class Analysis : uint8_t { None, Accepted, NoPeak, Ambiguous, NotEnoughData };
+
+      Analysis LastAnalysis() const {
+        return lastAnalysis;
+      }
+
       bool HasFreshPeak() const {
         return freshPeak;
       }
@@ -86,6 +92,7 @@ namespace Pinetime {
       bool resetSpectralAvg = true;
       bool freshPeak = false;
       bool enoughData = false;
+      Analysis lastAnalysis = Analysis::None;
 
       int ProcessHeartRate(bool init);
       float HeartRateAverage(float hr);

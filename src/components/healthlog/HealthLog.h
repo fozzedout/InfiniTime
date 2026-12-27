@@ -27,10 +27,18 @@ namespace Pinetime {
     //       bits 23..0 = first 6 hex digits of the git commit hash;
     //       bytes 4..6 = u24 LE, low 24 bits of the boot's epoch UTC;
     //       byte 7 = crc8 over bytes 0..6.
+    //     counter row: bytes 0..3 = u32 tag word:
+    //       bit 31 = 1, bit 30 = 1, bit 29 = 0, bits 28..24 = pair index 0..2,
+    //       bits 23..0 = u24 (saturated) value of counter 2*pair;
+    //       bytes 4..6 = u24 LE (saturated) value of counter 2*pair+1;
+    //       byte 7 = crc8 over bytes 0..6.
+    //       pair 0 = (Accepted, NoPeak), pair 1 = (Ambiguous, NotEnoughData),
+    //       pair 2 = (SensorReset, HoldExpired). 3 rows per changed snapshot, after pending rows.
     //   /hrlog/ack              { u32 token, u8 crc8 over token }
     //   File name = sequence number of the segment's first record.
-    // Boot rows extend the format compatibly (same directory name): older firmware passes
-    // them through. A reader tests bit 31 of the leading u32 to tell them from samples.
+    // Boot and counter rows extend the format compatibly (same directory name): older firmware
+    // passes them through. A reader tests bit 31 of the leading u32 to tell them from samples,
+    // then bit 30 to tell counter rows from boot rows (boot has bits 30..29 = 0).
     // A record is valid when its CRC matches and the leading u32 is neither 0 nor 0xFFFFFFFF.
     class HealthLog {
     public:
@@ -39,6 +47,9 @@ namespace Pinetime {
         uint32_t utc;
         bool valid;
       };
+
+      enum class HrCounter : uint8_t { Accepted, NoPeak, Ambiguous, NotEnoughData, SensorReset, HoldExpired };
+      static constexpr uint8_t hrCounterCount = 6;
 
       static constexpr uint16_t intervalSeconds = Settings::healthLogIntervalSeconds;
       static constexpr uint16_t graceSeconds = 60;
@@ -67,6 +78,7 @@ namespace Pinetime {
 
       void OnForegroundReading(uint8_t bpm);
       void OnBackgroundMeasurementFinished(uint8_t bpm);
+      void CountForeground(HrCounter counter);
       void OnPhoneRequest();
       void OnPhoneAck(uint32_t token);
       void OnPhoneGone();
@@ -103,6 +115,8 @@ namespace Pinetime {
       std::atomic<bool> ackReceived {false};
       std::atomic<bool> requestReceived {false};
       std::atomic<bool> phoneGone {false};
+      std::array<std::atomic<uint32_t>, hrCounterCount> hrCounters {};
+      std::array<uint32_t, hrCounterCount> hrSnapshot {};
 
       std::array<uint8_t, slotCount> slotBpm {};
       std::array<uint8_t, slotCount> sortedSlots {};
@@ -129,7 +143,7 @@ namespace Pinetime {
 
       std::array<uint8_t, pageBufferBytes> pageBuffer {};
       uint16_t pageSize = 0;
-      std::array<uint8_t, pendingCapacity * recordBytes> writeBuffer {};
+      std::array<uint8_t, (pendingCapacity + 3) * recordBytes> writeBuffer {};
       std::array<uint8_t, recordBytes> readBuffer {};
       char pathBuffer[24] = {};
       char deletePath[24] = {};
@@ -151,6 +165,7 @@ namespace Pinetime {
       bool WriteAck(FS& fs, uint32_t token);
       void DeleteWhollyAckedSegments(FS& fs);
       bool Flush(FS& fs, const Clock& clock);
+      bool CountersDiffer() const;
       bool HasRemainingRecords() const;
       void BuildPage(FS& fs, uint32_t uptime, uint16_t maxPayload);
     };

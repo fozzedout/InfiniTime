@@ -1430,6 +1430,193 @@ namespace {
     }
   }
 
+  void testHrCounterRowsFormat() {
+    ResetAll();
+    FS fs;
+    fs.Init();
+    HealthLog log;
+    log.Load(fs);
+
+    const uint32_t start = 1000;
+    const uint32_t utcBase = 1700000000;
+    auto clockAt = [&](uint32_t up) { return HealthLog::Clock {up, utcBase + (up - start), true}; };
+    log.Tick(clockAt(start), 0, true);
+    log.Tick(clockAt(start + 30), 0, true);
+
+    for (uint32_t i = 0; i < 1; ++i)
+      log.CountForeground(HealthLog::HrCounter::Accepted);
+    for (uint32_t i = 0; i < 258; ++i)
+      log.CountForeground(HealthLog::HrCounter::NoPeak);
+    for (uint32_t i = 0; i < 3; ++i)
+      log.CountForeground(HealthLog::HrCounter::Ambiguous);
+    for (uint32_t i = 0; i < 4; ++i)
+      log.CountForeground(HealthLog::HrCounter::NotEnoughData);
+    for (uint32_t i = 0; i < 5; ++i)
+      log.CountForeground(HealthLog::HrCounter::SensorReset);
+    for (uint32_t i = 0; i < 6; ++i)
+      log.CountForeground(HealthLog::HrCounter::HoldExpired);
+
+    log.OnBackgroundMeasurementFinished(60);
+    log.Tick(clockAt(start + 60), 10, true);
+    const auto clock = clockAt(start + 60);
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 253);
+
+    log.OnPhoneRequest();
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 253);
+    assert(log.PageSize() == 8 + 4 * 7);
+    const ParsedPage page = ParsePage(log.Page(), log.PageSize());
+    assert(page.count == 4);
+    assert(page.records[0].epoch == utcBase + 60);
+    assert(page.records[0].bpm == 60);
+    assert(page.records[0].steps == 10);
+
+    const uint8_t* row0 = log.Page() + 8 + 7;
+    const uint8_t* row1 = row0 + 7;
+    const uint8_t* row2 = row1 + 7;
+    assert(ReadU32(row0) == 0xC0000001u); // pair 0: Accepted=1, NoPeak=258
+    assert(row0[4] == 0x02 && row0[5] == 0x01 && row0[6] == 0x00);
+    assert(ReadU32(row1) == 0xC1000003u); // pair 1: Ambiguous=3, NotEnoughData=4
+    assert(row1[4] == 4 && row1[5] == 0 && row1[6] == 0);
+    assert(ReadU32(row2) == 0xC2000005u); // pair 2: SensorReset=5, HoldExpired=6
+    assert(row2[4] == 6 && row2[5] == 0 && row2[6] == 0);
+  }
+
+  void testHrCountersNoRowsWhenZeroOrUnchanged() {
+    ResetAll();
+    FS fs;
+    fs.Init();
+    HealthLog log;
+    log.Load(fs);
+
+    const uint32_t start = 1000;
+    const uint32_t utcBase = 1700000000;
+    auto clockAt = [&](uint32_t up) { return HealthLog::Clock {up, utcBase + (up - start), true}; };
+    log.Tick(clockAt(start), 0, true);
+    log.Tick(clockAt(start + 30), 0, true);
+
+    // Zero counters: only the sample row is written.
+    log.OnBackgroundMeasurementFinished(60);
+    log.Tick(clockAt(start + 60), 10, true);
+    auto clock = clockAt(start + 60);
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 0);
+    auto got = Flatten(DrainPages(fs, log, 256, clock));
+    assert(got.size() == 1);
+    assert(got[0].bpm == 60 && got[0].steps == 10);
+
+    // Changed counters ride along with the next pending sample row.
+    log.CountForeground(HealthLog::HrCounter::Accepted);
+    log.OnBackgroundMeasurementFinished(61);
+    log.Tick(clockAt(start + 120), 20, true);
+    clock = clockAt(start + 120);
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 0);
+    got = Flatten(DrainPages(fs, log, 256, clock));
+    assert(got.size() == 4);
+    assert(got[0].bpm == 61 && got[0].steps == 10);
+    assert(got[1].epoch == 0xC0000001u);
+
+    // Unchanged counters: a new request yields no fresh counter rows.
+    log.OnPhoneRequest();
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 253);
+    assert(log.PageSize() == 8);
+    const ParsedPage empty = ParsePage(log.Page(), log.PageSize());
+    assert(empty.count == 0 && empty.remaining == 0);
+  }
+
+  void testHrCountersRequestWithNoPendingSamples() {
+    ResetAll();
+    FS fs;
+    fs.Init();
+    HealthLog log;
+    log.Load(fs);
+
+    const uint32_t start = 1000;
+    const uint32_t utcBase = 1700000000;
+    auto clockAt = [&](uint32_t up) { return HealthLog::Clock {up, utcBase + (up - start), true}; };
+    log.Tick(clockAt(start), 0, true);
+    log.Tick(clockAt(start + 30), 0, true);
+    const auto clock = clockAt(start + 30);
+
+    // No pending sample rows at all, only changed foreground counters.
+    log.CountForeground(HealthLog::HrCounter::Accepted);
+    log.CountForeground(HealthLog::HrCounter::NoPeak);
+    log.CountForeground(HealthLog::HrCounter::Ambiguous);
+    log.CountForeground(HealthLog::HrCounter::NotEnoughData);
+    log.CountForeground(HealthLog::HrCounter::SensorReset);
+    log.CountForeground(HealthLog::HrCounter::HoldExpired);
+
+    log.OnPhoneRequest();
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 253);
+    assert(log.PageSize() == 8 + 3 * 7);
+    const ParsedPage page = ParsePage(log.Page(), log.PageSize());
+    assert(page.count == 3 && page.token == 3 && page.remaining == 0);
+    assert(page.records[0].epoch == 0xC0000001u);
+    assert(page.records[1].epoch == 0xC1000001u);
+    assert(page.records[2].epoch == 0xC2000001u);
+
+    lfs_info info {};
+    assert(fs.Stat("/hrlog/00000000", &info) >= 0);
+    assert(info.size == 3 * 8);
+
+    // A later request with unchanged counters does not write the snapshot again.
+    log.OnPhoneRequest();
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 253);
+    assert(fs.Stat("/hrlog/00000000", &info) >= 0);
+    assert(info.size == 3 * 8);
+  }
+
+  void testHrCountersSplitAcrossSegment() {
+    ResetAll();
+    FS fs;
+    fs.Init();
+    HealthLog log;
+    log.Load(fs);
+
+    const uint32_t start = 1000;
+    const uint32_t utcBase = 1700000000;
+    const auto expected = GenerateRecords(fs, log, 511, start, utcBase);
+    const auto clock = HealthLog::Clock {start + 511 * 600, utcBase + 511 * 600, true};
+
+    lfs_info info {};
+    assert(fs.Stat("/hrlog/00000000", &info) >= 0);
+    assert(info.size == 511 * 8);
+
+    log.CountForeground(HealthLog::HrCounter::Accepted);
+    log.CountForeground(HealthLog::HrCounter::NoPeak);
+    log.CountForeground(HealthLog::HrCounter::Ambiguous);
+    log.CountForeground(HealthLog::HrCounter::NotEnoughData);
+    log.CountForeground(HealthLog::HrCounter::SensorReset);
+    log.CountForeground(HealthLog::HrCounter::HoldExpired);
+
+    log.OnPhoneRequest();
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 0);
+
+    // First row fills the existing 512-record segment; the other two start the next one.
+    assert(fs.Stat("/hrlog/00000000", &info) >= 0);
+    assert(info.size == 512 * 8);
+    assert(fs.Stat("/hrlog/00000200", &info) >= 0);
+    assert(info.size == 2 * 8);
+
+    const auto got = Flatten(DrainPages(fs, log, 256, clock));
+    assert(got.size() == 511 + 3);
+    for (size_t i = 0; i < expected.size(); ++i) {
+      assert(RecEq(got[i], expected[i]));
+    }
+    assert(got[511].epoch == 0xC0000001u);
+    assert((got[511].bpm | (got[511].steps << 8)) == 1);
+    assert(got[512].epoch == 0xC1000001u);
+    assert((got[512].bpm | (got[512].steps << 8)) == 1);
+    assert(got[513].epoch == 0xC2000001u);
+    assert((got[513].bpm | (got[513].steps << 8)) == 1);
+  }
+
   void PrintEraseRates() {
     const uint32_t days = 7;
     const uint32_t records = 144 * days;
@@ -1545,6 +1732,14 @@ int main() {
   std::printf("PASS boot row survives pending overflow\n");
   testBootCommitHashParsing();
   std::printf("PASS boot commit hash parsing\n");
+  testHrCounterRowsFormat();
+  std::printf("PASS counter row format\n");
+  testHrCountersNoRowsWhenZeroOrUnchanged();
+  std::printf("PASS counter rows absent when zero/unchanged\n");
+  testHrCountersRequestWithNoPendingSamples();
+  std::printf("PASS counter rows flushed on request with no pending\n");
+  testHrCountersSplitAcrossSegment();
+  std::printf("PASS counter snapshot split across segment\n");
   PrintEraseRates();
   return 0;
 }

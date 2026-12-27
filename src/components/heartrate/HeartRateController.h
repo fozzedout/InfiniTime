@@ -2,6 +2,9 @@
 
 #include <cstdint>
 #include <components/ble/HeartRateService.h>
+#ifdef INFINITIME_SON_BUILD
+#include "components/healthlog/HealthLog.h"
+#endif
 
 namespace Pinetime {
   namespace Applications {
@@ -40,6 +43,7 @@ namespace Pinetime {
       void SetHealthLog(Controllers::HealthLog* log);
       void OnForegroundReading(uint8_t bpm);
       void OnBackgroundMeasurementFinished(uint8_t bpm);
+      void CountForeground(HealthLog::HrCounter counter);
       uint32_t ForegroundReadings() const {
         return foregroundReadings;
       }

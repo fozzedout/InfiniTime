@@ -62,6 +62,9 @@ namespace Pinetime {
       bool sensorRecoveryUsed = false;
       uint8_t consecutiveReadFailures = 0;
       uint16_t missedSamples = 0;
+#ifdef INFINITIME_SON_BUILD
+      bool sensorResetCounted = false;
+#endif
     };
 
   }

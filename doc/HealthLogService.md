@@ -46,8 +46,10 @@ All multi-byte values are little-endian.
 | 6 | 2 | Remaining sequence numbers after this token (saturated at 65535) |
 | 8 | count * 7 | Records |
 
-Each record is 7 bytes. A record is either a sample or a boot row, distinguished by bit 31
-of the leading `u32` (a sample's epoch UTC stays below 2^31 until 2038).
+Each record is 7 bytes. A record is a sample, a boot row or a counter row, distinguished
+by the leading `u32`: bit 31 set means not a sample (a sample's epoch UTC stays below 2^31
+until 2038), and among those bit 30 set means a counter row while a boot row has bit 30
+clear. Readers must test bit 31 first, then bit 30.
 
 Sample record (bit 31 clear):
 
@@ -57,12 +59,26 @@ Sample record (bit 31 clear):
 | 4 | 1 | Heart rate in bpm (0 = no reading) |
 | 5 | 2 | Steps since the previous sample |
 
-Boot row (bit 31 set):
+Boot row (bit 31 set, bit 30 clear):
 
 | Offset | Bytes | Field |
 | --- | --- | --- |
 | 0 | 4 | Tag word: bit 31 = 1, bits 30..29 = 0, bit 28 = image validated, bits 27..24 = reset reason, bits 23..0 = first 6 hex digits of the git commit hash |
 | 4 | 3 | Low 24 bits of the boot's epoch UTC, little-endian |
+
+Counter row (bits 31 and 30 set, bit 29 clear):
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 4 | Tag word: bit 31 = 1, bit 30 = 1, bit 29 = 0, bits 28..24 = pair index 0..2, bits 23..0 = u24 value of counter `2 * pair` |
+| 4 | 3 | u24 little-endian value of counter `2 * pair + 1` |
+
+Counter pairs are: pair 0 = (Accepted, NoPeak), pair 1 = (Ambiguous, NotEnoughData),
+pair 2 = (SensorReset, HoldExpired). Counter rows use the same 8-byte flash record and CRC
+as samples and boot rows; their CRC byte is dropped from the 7-byte page record like any
+other, and they must be skipped as samples (bit 31 test, then bit 30 test). Counter values
+are cumulative since boot, saturate at `0xFFFFFF`, and the rejections/accepted counters are
+per 0.5 s analysis. A counter row carries no timestamp or steps.
 
 The page size is `8 + 7 * count`, capped by `MTU - 3`. A page can hold at most 35
 records; the phone's ATT MTU must leave at least 15 payload bytes or no page is built.
@@ -103,6 +119,28 @@ as bpm/steps, must not store a boot row as heart rate or steps, and must not use
 The row is written by the firmware that runs **after** the reset. If the bootloader reverts
 to an older image without boot rows, nothing is recorded.
 
+## Counter rows
+
+The six diagnostic counters cover the foreground heart-rate path: Accepted, NoPeak,
+Ambiguous, NotEnoughData, SensorReset and HoldExpired. They are cumulative since boot and
+saturate at `0xFFFFFF`. Accepted and the three analysis rejections (NoPeak, Ambiguous,
+NotEnoughData) are counted per 0.5 s analysis; SensorReset counts window-discarding sensor
+resets and HoldExpired counts held values blanked by the hold limit.
+
+When counters differ from the last successfully written snapshot, the next flush appends
+the 3 counter rows (pairs 0..2 above) after all pending sample/boot rows, in the same
+segment/batch write loop. They are not stored in the pending queue and never displace
+samples; a snapshot may be split across two segments. Normally they ride along with an
+interval's row when flushing pending samples. When a phone request arrives and counters
+differ from the last written snapshot, a flush is also allowed with no pending sample, so
+each connection can drain fresh numbers. A snapshot is marked written only after all 3 rows
+succeed; on failure it is retried whole by a later flush. With all counters zero (or
+unchanged since the last flush) no counter rows are written, preserving the existing log
+exactly.
+
+Counter rows are **not samples**: skip them like boot rows when storing heart rate,
+reconciling steps, or finding the previous sample.
+
 ## Drain sequence
 
 1. Connect, enable notifications on the Data characteristic (`00060001`), and request a
@@ -140,6 +178,8 @@ redelivered from the last acknowledged sequence after reconnect.
   same way before its low 24 bits are stored.
 - Boot rows are never dropped when the pending queue overflows: the oldest sample is
   dropped and its steps are merged into the next sample instead.
+- Counter rows are never queued as pending records and never displace samples; they are
+  appended after pending rows only when changed since the last successfully written snapshot.
 
 ## Recording intervals
 
@@ -183,10 +223,12 @@ boot; if the bootloader reverts to an older image without boot rows, nothing is 
 
 Records live in `/hrlog/` as segment files named with 8 lowercase hex digits (the
 sequence number of the first record). Each segment holds up to 512 records of 8 bytes, one
-4096-byte flash block. A sample record is `epoch u32`, `bpm u8`, `steps u16`, CRC-8; a
-boot row is `tag u32`, `low 24 bits of epoch u24`, CRC-8 (poly `0x07`/init `0xFF` over
-bytes 0..6). Boot rows extend the format compatibly using the same directory name: older
-firmware passes them through as ordinary records. `/hrlog/ack` holds a `u32` token +
+4096-byte flash block. A record is either a sample (`epoch u32`, `bpm u8`, `steps u16`), a
+boot row (`tag u32` with bits 31..29 = 100, `low 24 bits of epoch u24`), or a counter row
+(`tag u32` with bit 31 = 1, bit 30 = 1, bit 29 = 0, bits 28..24 = pair index, bits 23..0 =
+first counter, plus `u24` second counter), each followed by CRC-8 (poly `0x07`/init `0xFF`
+over bytes 0..6). Boot and counter rows extend the format compatibly using the same
+directory name: older firmware passes them through as ordinary records. `/hrlog/ack` holds a `u32` token +
 CRC-8 (5 bytes): everything below that sequence number was acknowledged.
 
 4032 records x 8 bytes = 32 KiB is guaranteed. Up to 9 segments (36 KiB maximum on flash,

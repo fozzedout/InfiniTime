@@ -55,4 +55,10 @@ void HeartRateController::OnBackgroundMeasurementFinished(uint8_t bpm) {
     healthLog->OnBackgroundMeasurementFinished(bpm);
   }
 }
+
+void HeartRateController::CountForeground(Controllers::HealthLog::HrCounter counter) {
+  if (healthLog != nullptr) {
+    healthLog->CountForeground(counter);
+  }
+}
 #endif
