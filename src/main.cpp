@@ -168,7 +168,7 @@ void vApplicationStackOverflowHook(TaskHandle_t /*xTask*/, char* /*pcTaskName*/)
 extern uint32_t __start_noinit_data;
 extern uint32_t __stop_noinit_data;
 #ifdef INFINITIME_SON_BUILD
-static constexpr uint32_t NoInit_MagicValue = 0xDEAD0001;
+static constexpr uint32_t NoInit_MagicValue = 0xDEAD0002;
 #else
 static constexpr uint32_t NoInit_MagicValue = 0xDEAD0000;
 #endif
@@ -177,6 +177,7 @@ std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> NoI
 #ifdef INFINITIME_SON_BUILD
 int8_t NoInit_TimeZone __attribute__((section(".noinit")));
 int8_t NoInit_DstOffset __attribute__((section(".noinit")));
+bool NoInit_TimeIsSet __attribute__((section(".noinit")));
 #endif
 
 void nrfx_gpiote_evt_handler(nrfx_gpiote_pin_t pin, nrf_gpiote_polarity_t action) {
@@ -365,6 +366,10 @@ int main() {
     dateTimeController.SetCurrentTime(NoInit_BackUpTime);
 #ifdef INFINITIME_SON_BUILD
     dateTimeController.SetTimeZone(NoInit_TimeZone, NoInit_DstOffset);
+    // Keep a placeholder clock unset across warm resets.
+    if (!NoInit_TimeIsSet) {
+      dateTimeController.MarkTimeUnset();
+    }
 #endif
   } else {
     // __DATE__ is a string of the format "MMM DD YYYY", so an offset of 7 gives the start of the year

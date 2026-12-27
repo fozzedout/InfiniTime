@@ -45,6 +45,7 @@ extern std::chrono::time_point<std::chrono::system_clock, std::chrono::nanosecon
 #ifdef INFINITIME_SON_BUILD
 extern int8_t NoInit_TimeZone;
 extern int8_t NoInit_DstOffset;
+extern bool NoInit_TimeIsSet;
 #endif
 
 namespace Pinetime {

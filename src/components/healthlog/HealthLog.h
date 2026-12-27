@@ -59,6 +59,12 @@ namespace Pinetime {
       static constexpr uint32_t retrySeconds = 60;
       static constexpr uint32_t pageStaleSeconds = 60;
 
+      static constexpr bool ClockStorable(int64_t utc, uint32_t uptime) {
+        // Sample rows need bit 31 clear (it marks a boot row, and the phone stores a signed 32-bit time);
+        // utc > uptime keeps every back-dated row above zero.
+        return utc > static_cast<int64_t>(uptime) && utc <= 0x7FFFFFFF;
+      }
+
       void OnForegroundReading(uint8_t bpm);
       void OnBackgroundMeasurementFinished(uint8_t bpm);
       void OnPhoneRequest();

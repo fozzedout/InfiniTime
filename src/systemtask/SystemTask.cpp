@@ -582,6 +582,7 @@ void SystemTask::Work() {
 #ifdef INFINITIME_SON_BUILD
       NoInit_TimeZone = dateTimeController.TzOffset();
       NoInit_DstOffset = dateTimeController.DstOffset();
+      NoInit_TimeIsSet = dateTimeController.IsTimeSet();
       if (!persistRestoreDone) {
         if (!dateTimeController.IsTimeSet()) {
           // Cold boot, clock not set yet: show the saved records now, assuming the saved day is today.
@@ -739,9 +740,10 @@ void SystemTask::PersistCommit(TickType_t now, bool force) {
 Pinetime::Controllers::HealthLog::Clock SystemTask::HealthLogClock() {
   Controllers::HealthLog::Clock clock {};
   clock.uptime = static_cast<uint32_t>(dateTimeController.Uptime().count());
-  clock.utc = static_cast<uint32_t>(
-    std::chrono::duration_cast<std::chrono::seconds>(dateTimeController.UTCDateTime().time_since_epoch()).count());
-  clock.valid = dateTimeController.IsTimeSet();
+  const int64_t utc =
+    std::chrono::duration_cast<std::chrono::seconds>(dateTimeController.UTCDateTime().time_since_epoch()).count();
+  clock.utc = static_cast<uint32_t>(utc);
+  clock.valid = dateTimeController.IsTimeSet() && Controllers::HealthLog::ClockStorable(utc, clock.uptime);
   return clock;
 }
 
