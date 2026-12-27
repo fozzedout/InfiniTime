@@ -13,6 +13,7 @@ using namespace Pinetime::Applications;
 
 namespace {
   constexpr TickType_t backgroundMeasurementTimeLimit = 30 * configTICK_RATE_HZ;
+  constexpr TickType_t readingHoldLimit = 30 * configTICK_RATE_HZ;
 }
 
 std::optional<TickType_t> HeartRateTask::BackgroundMeasurementInterval() const {
@@ -147,6 +148,7 @@ void HeartRateTask::Work() {
           // will self-resolve at the next screen on event
           newState = States::ForegroundMeasuring;
           valueCurrentlyShown = false;
+          holdingReading = false;
           break;
         case Messages::Disable:
           newState = States::Disabled;
@@ -200,6 +202,7 @@ void HeartRateTask::StartMeasurement() {
   ppg.Reset(true);
   vTaskDelay(100);
   measurementSucceeded = false;
+  holdingReading = false;
   count = 0;
   measurementStartTime = xTaskGetTickCount();
 #ifdef INFINITIME_POWER_LOG
@@ -231,24 +234,34 @@ void HeartRateTask::HandleSensorData() {
   auto sensorData = heartRateSensor.ReadHrsAls();
   int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
   int bpm = ppg.HeartRate();
+  const TickType_t now = xTaskGetTickCount();
 
   // Ambient light detected
   if (ambient > 0) {
     // Reset all DAQ buffers
     ppg.Reset(true);
-    controller.Update(Controllers::HeartRateController::States::NotEnoughData, bpm);
+    if (state == States::ForegroundMeasuring && valueCurrentlyShown && (now - lastGoodReadingTime) < readingHoldLimit) {
+      holdingReading = true;
+    } else {
+      controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
+      valueCurrentlyShown = false;
+      holdingReading = false;
+    }
     bpm = 0;
-    valueCurrentlyShown = false;
   }
 
   // Reset requested, or not enough data
   if (bpm == -1) {
     // Reset all DAQ buffers except HRS buffer
     ppg.Reset(false);
-    // Set HR to zero and update
+    if (state == States::ForegroundMeasuring && valueCurrentlyShown && (now - lastGoodReadingTime) < readingHoldLimit) {
+      holdingReading = true;
+    } else {
+      controller.Update(Controllers::HeartRateController::States::Running, 0);
+      valueCurrentlyShown = false;
+      holdingReading = false;
+    }
     bpm = 0;
-    controller.Update(Controllers::HeartRateController::States::Running, bpm);
-    valueCurrentlyShown = false;
   } else if (bpm == -2) {
     // Not enough data
     bpm = 0;
@@ -272,6 +285,8 @@ void HeartRateTask::HandleSensorData() {
     }
     measurementSucceeded = true;
     valueCurrentlyShown = true;
+    holdingReading = false;
+    lastGoodReadingTime = now;
     controller.Update(Controllers::HeartRateController::States::Running, bpm);
 #ifdef INFINITIME_SON_BUILD
     if (state == States::BackgroundMeasuring) {
@@ -282,6 +297,11 @@ void HeartRateTask::HandleSensorData() {
 #endif
     return;
   }
+  if (holdingReading && (now - lastGoodReadingTime) >= readingHoldLimit) {
+    controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
+    valueCurrentlyShown = false;
+    holdingReading = false;
+  }
   // If been measuring for longer than the time limit, set the last measurement time
   // This allows giving up on background measurement after a while
   // and also means that background measurement won't begin immediately after
@@ -290,11 +310,12 @@ void HeartRateTask::HandleSensorData() {
     // When measuring, propagate failure if no value within the time limit
     // Prevents stale heart rates from being displayed for >1 background period
     // Or more than the time limit after switching to screen on (where the last background measurement was successful)
-    // Note: Once a successful measurement is recorded in screen on it will never be cleared
-    // without some other state change e.g. ambient light reset
+    // Note: Once a successful measurement is recorded in screen on it is only cleared
+    // by a dropout that cannot be held or by the reading hold limit
     if (!measurementSucceeded) {
       controller.Update(Controllers::HeartRateController::States::Running, 0);
       valueCurrentlyShown = false;
+      holdingReading = false;
     }
     if (state == States::BackgroundMeasuring) {
 #ifdef INFINITIME_SON_BUILD

@@ -43,6 +43,7 @@ void HeartRateController::SetHealthLog(Controllers::HealthLog* log) {
 }
 
 void HeartRateController::OnForegroundReading(uint8_t bpm) {
+  foregroundReadings++;
   if (healthLog != nullptr) {
     healthLog->OnForegroundReading(bpm);
   }

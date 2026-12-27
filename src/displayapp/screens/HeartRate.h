@@ -70,6 +70,9 @@ namespace Pinetime {
         TickType_t lastEditInput = 0;
         bool dwellActive = false;
         TickType_t dwellStart = 0;
+        uint32_t dwellReadings = 0;
+        uint8_t pulseCount = 0;
+        TickType_t nextPulseTime = 0;
         uint8_t hrColourKey = 0xFF;
         uint8_t statusColourKey = 0xFF;
         uint8_t targetColourKey = 0xFF;

@@ -33,6 +33,9 @@ namespace {
 
 #ifdef INFINITIME_SON_BUILD
   constexpr TickType_t kDwell = pdMS_TO_TICKS(4000);
+  constexpr TickType_t kPulseGap = pdMS_TO_TICKS(500);
+  constexpr uint8_t kPulseDuration = 250;
+  constexpr uint8_t kPulseCount = 4;
   constexpr TickType_t kEditIdle = pdMS_TO_TICKS(10 * 1000);
   constexpr TickType_t kResumeWindow = pdMS_TO_TICKS(2 * 60 * 1000);
   constexpr int kTargetStep = 5;
@@ -223,6 +226,12 @@ void HeartRate::Refresh() {
     LeaveEdit();
   }
 
+  if (pulseCount > 0 && static_cast<int32_t>(now - nextPulseTime) >= 0) {
+    motorController.RunForDuration(kPulseDuration);
+    pulseCount--;
+    nextPulseTime = now + kPulseGap;
+  }
+
   if (runState.active) {
     const uint8_t target = settingsController.GetHrWarmUpTarget();
     if (runState.phase == RunPhase::WarmingUp) {
@@ -230,10 +239,13 @@ void HeartRate::Refresh() {
         if (!dwellActive) {
           dwellActive = true;
           dwellStart = now;
-        } else if ((now - dwellStart) >= kDwell) {
+          dwellReadings = heartRateController.ForegroundReadings();
+        } else if ((now - dwellStart) >= kDwell && heartRateController.ForegroundReadings() != dwellReadings) {
           runState.phase = RunPhase::Reached;
           dwellActive = false;
-          motorController.RunForDuration(200);
+          motorController.RunForDuration(kPulseDuration);
+          pulseCount = kPulseCount - 1;
+          nextPulseTime = now + kPulseGap;
         }
       } else {
         dwellActive = false;
@@ -247,7 +259,8 @@ void HeartRate::Refresh() {
         if (!dwellActive) {
           dwellActive = true;
           dwellStart = now;
-        } else if ((now - dwellStart) >= kDwell) {
+          dwellReadings = heartRateController.ForegroundReadings();
+        } else if ((now - dwellStart) >= kDwell && heartRateController.ForegroundReadings() != dwellReadings) {
           runState.phase = RunPhase::WarmingUp;
           dwellActive = false;
         }
@@ -414,6 +427,7 @@ void HeartRate::StopRun() {
   const bool sensorWasOn = runState.sensorWasOn;
   runState = RunState {};
   dwellActive = false;
+  pulseCount = 0;
   lv_obj_set_hidden(btn_startStop, false);
   UpdateWarmUpButton();
   if (!sensorWasOn) {

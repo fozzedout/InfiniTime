@@ -40,6 +40,9 @@ namespace Pinetime {
       void SetHealthLog(Controllers::HealthLog* log);
       void OnForegroundReading(uint8_t bpm);
       void OnBackgroundMeasurementFinished(uint8_t bpm);
+      uint32_t ForegroundReadings() const {
+        return foregroundReadings;
+      }
 #endif
 
     private:
@@ -49,6 +52,7 @@ namespace Pinetime {
       Pinetime::Controllers::HeartRateService* service = nullptr;
 #ifdef INFINITIME_SON_BUILD
       Controllers::HealthLog* healthLog = nullptr;
+      uint32_t foregroundReadings = 0;
 #endif
     };
   }

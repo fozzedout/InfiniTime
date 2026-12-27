@@ -51,6 +51,8 @@ namespace Pinetime {
       Controllers::Ppg ppg;
       TickType_t lastMeasurementTime;
       TickType_t measurementStartTime;
+      TickType_t lastGoodReadingTime = 0;
+      bool holdingReading = false;
     };
 
   }
