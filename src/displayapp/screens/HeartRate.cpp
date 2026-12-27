@@ -33,9 +33,13 @@ namespace {
 
 #ifdef INFINITIME_SON_BUILD
   constexpr TickType_t kDwell = pdMS_TO_TICKS(4000);
-  constexpr TickType_t kPulseGap = pdMS_TO_TICKS(500);
-  constexpr uint8_t kPulseDuration = 250;
-  constexpr uint8_t kPulseCount = 4;
+  constexpr uint16_t kReachedPulseMs = 400;
+  constexpr uint16_t kReachedGapMs = 200;   // motor off time between pulses
+  constexpr uint8_t kReachedPulseCount = 6;
+  constexpr TickType_t kReachedPulsePeriod = pdMS_TO_TICKS(kReachedPulseMs + kReachedGapMs);  // start to start
+  constexpr TickType_t kReachedRepeat = pdMS_TO_TICKS(20 * 1000);  // burst start to burst start
+  static_assert(kReachedPulseCount * kReachedPulseMs + (kReachedPulseCount - 1) * kReachedGapMs < 4000,
+                "motor burst must stay under 4 s");
   constexpr TickType_t kEditIdle = pdMS_TO_TICKS(10 * 1000);
   constexpr TickType_t kResumeWindow = pdMS_TO_TICKS(2 * 60 * 1000);
   constexpr int kTargetStep = 5;
@@ -97,6 +101,11 @@ HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, Syst
     // Resume after a screen teardown; start the dwell timer fresh, keeping the phase.
     dwellActive = false;
     dwellStart = 0;
+    if (runState.phase == RunPhase::Reached) {
+      repeatArmed = true;
+      nextPulseTime = now;
+      nextBurstTime = now + kReachedRepeat;
+    }
   } else {
     runState = RunState {};
   }
@@ -196,9 +205,26 @@ HeartRate::~HeartRate() {
   if (runState.active) {
     runState.closedAt = xTaskGetTickCount();
   }
+  CancelReachedBurst();
 #endif
   lv_obj_clean(lv_scr_act());
 }
+
+#ifdef INFINITIME_SON_BUILD
+void HeartRate::StartReachedBurst(TickType_t now) {
+  motorController.RunForDuration(kReachedPulseMs);
+  pulseCount = kReachedPulseCount - 1;
+  nextPulseTime = now + kReachedPulsePeriod;
+  nextBurstTime = now + kReachedRepeat;
+  repeatArmed = true;
+}
+
+void HeartRate::CancelReachedBurst() {
+  pulseCount = 0;
+  nextBurstTime = 0;
+  repeatArmed = false;
+}
+#endif
 
 void HeartRate::Refresh() {
 
@@ -228,9 +254,9 @@ void HeartRate::Refresh() {
   }
 
   if (pulseCount > 0 && static_cast<int32_t>(now - nextPulseTime) >= 0) {
-    motorController.RunForDuration(kPulseDuration);
+    motorController.RunForDuration(kReachedPulseMs);
     pulseCount--;
-    nextPulseTime = now + kPulseGap;
+    nextPulseTime = now + kReachedPulsePeriod;
   }
 
   if (runState.active) {
@@ -244,9 +270,7 @@ void HeartRate::Refresh() {
         } else if ((now - dwellStart) >= kDwell && heartRateController.ForegroundReadings() != dwellReadings) {
           runState.phase = RunPhase::Reached;
           dwellActive = false;
-          motorController.RunForDuration(kPulseDuration);
-          pulseCount = kPulseCount - 1;
-          nextPulseTime = now + kPulseGap;
+          StartReachedBurst(now);
         }
       } else {
         dwellActive = false;
@@ -264,9 +288,15 @@ void HeartRate::Refresh() {
         } else if ((now - dwellStart) >= kDwell && heartRateController.ForegroundReadings() != dwellReadings) {
           runState.phase = RunPhase::WarmingUp;
           dwellActive = false;
+          CancelReachedBurst();
         }
       } else {
         dwellActive = false;
+      }
+      if (valid && bpm >= target && repeatArmed && pulseCount == 0 &&
+          static_cast<int32_t>(now - nextBurstTime) >= 0 &&
+          static_cast<int32_t>(now - nextPulseTime) >= 0) {
+        StartReachedBurst(now);
       }
     }
   }
@@ -439,7 +469,7 @@ void HeartRate::StopRun() {
   const bool sensorWasOn = runState.sensorWasOn;
   runState = RunState {};
   dwellActive = false;
-  pulseCount = 0;
+  CancelReachedBurst();
   lv_obj_set_hidden(btn_startStop, false);
   UpdateWarmUpButton();
   if (!sensorWasOn) {

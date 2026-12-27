@@ -22,7 +22,7 @@ void MotorController::Ring(TimerHandle_t xTimer) {
   motorController->RunForDuration(50);
 }
 
-void MotorController::RunForDuration(uint8_t motorDuration) {
+void MotorController::RunForDuration(uint16_t motorDuration) {
   if (motorDuration > 0 && xTimerChangePeriod(shortVib, pdMS_TO_TICKS(motorDuration), 0) == pdPASS && xTimerStart(shortVib, 0) == pdPASS) {
 #ifdef INFINITIME_POWER_LOG
     // The motor blocks every other task, so its run count is a real cost in the log.

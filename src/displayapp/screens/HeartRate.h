@@ -63,6 +63,8 @@ namespace Pinetime {
         void AdjustTarget(int delta);
         void StartRun();
         void StopRun();
+        void StartReachedBurst(TickType_t now);
+        void CancelReachedBurst();
         lv_obj_t* label_target = nullptr;
         lv_obj_t* targetHit = nullptr;
         lv_obj_t* btn_warmUp = nullptr;
@@ -75,6 +77,8 @@ namespace Pinetime {
         uint32_t dwellReadings = 0;
         uint8_t pulseCount = 0;
         TickType_t nextPulseTime = 0;
+        TickType_t nextBurstTime = 0;
+        bool repeatArmed = false;
         uint8_t hrColourKey = 0xFF;
         uint8_t statusColourKey = 0xFF;
         uint8_t targetColourKey = 0xFF;
