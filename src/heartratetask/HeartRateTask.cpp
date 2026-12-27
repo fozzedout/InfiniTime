@@ -14,8 +14,10 @@ using namespace Pinetime::Applications;
 
 namespace {
   constexpr TickType_t backgroundMeasurementTimeLimit = 30 * configTICK_RATE_HZ;
-  // Bridges short dropouts only: a longer hold leaves a stale value on screen while the real rate climbs
-  constexpr TickType_t readingHoldLimit = 3 * configTICK_RATE_HZ;
+  // Covers the 6.4 s window refill after a reset, plus a second reset or rejected analyses:
+  // in simulation 99% of the interruptions caused by resets end within 13.2 s.
+  // A longer hold leaves a stale value on screen while the real rate climbs
+  constexpr TickType_t readingHoldLimit = 14 * configTICK_RATE_HZ;
   constexpr uint8_t readFailureRecoveryLimit = 3;
   constexpr uint16_t maxBridgedSamples = 1;
 }
@@ -190,6 +192,12 @@ void HeartRateTask::Work() {
     } else if (!measuring && wasMeasuring) {
       StopMeasurement();
     }
+    // A value from before the wake-up gets the same hold, counted from the wake-up:
+    // a reset does not blank it at once, and it cannot stay without a new reading
+    if (newState == States::ForegroundMeasuring && state != States::ForegroundMeasuring) {
+      holdStartTime = attemptStartTime;
+      holdingReading = valueCurrentlyShown;
+    }
     state = newState;
 #ifdef INFINITIME_POWER_LOG
     Pinetime::Controllers::PowerLogInstance().hrState = static_cast<uint8_t>(state);
@@ -290,7 +298,7 @@ void HeartRateTask::HandleSensorData() {
   const TickType_t now = xTaskGetTickCount();
 
   auto DropReading = [this](Controllers::HeartRateController::States shownState, TickType_t time) {
-    if (state == States::ForegroundMeasuring && valueCurrentlyShown && (time - lastGoodReadingTime) < readingHoldLimit) {
+    if (state == States::ForegroundMeasuring && valueCurrentlyShown && (time - holdStartTime) < readingHoldLimit) {
       holdingReading = true;
     } else {
       controller.Update(shownState, 0);
@@ -369,7 +377,7 @@ void HeartRateTask::HandleSensorData() {
 #endif
     valueCurrentlyShown = true;
     holdingReading = false;
-    lastGoodReadingTime = now;
+    holdStartTime = now;
     sensorRecoveryUsed = false;
     // The running average trails a changing rate by several seconds, so only background readings use it
     if (state == States::ForegroundMeasuring) {
@@ -387,7 +395,7 @@ void HeartRateTask::HandleSensorData() {
     }
     return;
   }
-  if (holdingReading && (now - lastGoodReadingTime) >= readingHoldLimit) {
+  if (holdingReading && (now - holdStartTime) >= readingHoldLimit) {
     controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
     valueCurrentlyShown = false;
     holdingReading = false;

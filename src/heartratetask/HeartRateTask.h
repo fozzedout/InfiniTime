@@ -56,7 +56,8 @@ namespace Pinetime {
       TickType_t lastMeasurementTime;
       TickType_t measurementStartTime;
       TickType_t attemptStartTime = 0;
-      TickType_t lastGoodReadingTime = 0;
+      // Time of the last accepted reading, or the start of the foreground attempt if that is later
+      TickType_t holdStartTime = 0;
       bool holdingReading = false;
       bool sensorRecoveryUsed = false;
       uint8_t consecutiveReadFailures = 0;
