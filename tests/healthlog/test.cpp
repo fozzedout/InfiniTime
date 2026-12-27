@@ -965,7 +965,7 @@ namespace {
     assert(got[1].steps == 40);
   }
 
-  void testEarlyBackgroundFolded() {
+  void testEarlyBackgroundClosesAtReading() {
     ResetAll();
     FS fs;
     fs.Init();
@@ -975,33 +975,56 @@ namespace {
     const uint32_t start = 1000;
     const uint32_t utcBase = 1700000000;
     auto clockAt = [&](uint32_t up) { return HealthLog::Clock {up, utcBase + (up - start), true}; };
-    log.Tick(clockAt(start), 0, true);
-    log.Tick(clockAt(start + 30), 0, true);
 
-    log.OnBackgroundMeasurementFinished(70);
-    log.Tick(clockAt(start + 60), 60, true);
-    auto clock = clockAt(start + 60);
-    assert(log.WorkDue(clock, true));
-    log.Work(fs, clock, 253);
+    const uint32_t resultCount = 12;
+    const uint32_t firstResult = 646;
+    const uint32_t resultDrift = 601;
+    const uint32_t lastResult = firstResult + (resultCount - 1) * resultDrift;
+    std::vector<uint32_t> resultTimes;
+    std::vector<uint8_t> resultBpms;
+    for (uint32_t k = 0; k < resultCount; ++k) {
+      resultTimes.push_back(firstResult + k * resultDrift);
+      resultBpms.push_back(static_cast<uint8_t>(55 + k));
+    }
 
-    log.OnBackgroundMeasurementFinished(75);
-    log.Tick(clockAt(start + 100), 80, true); // 40 s after the close
-    clock = clockAt(start + 100);
-    assert(!log.WorkDue(clock, true)); // folded, not logged as a second record
+    auto stepsAt = [](uint32_t t) { return t * 3; };
+    uint32_t nextResult = 0;
+    uint32_t totalSteps = 0;
+    for (uint32_t t = 0; t <= lastResult; ++t) {
+      totalSteps = stepsAt(t);
+      if (t == 10) {
+        log.OnForegroundReading(88);
+      }
+      if (t == 640) {
+        log.OnBackgroundMeasurementFinished(0); // failed 40 s after the 600 s close
+      }
+      if (nextResult < resultCount && t == resultTimes[nextResult]) {
+        log.OnBackgroundMeasurementFinished(resultBpms[nextResult]);
+        ++nextResult;
+      }
+      const auto clock = clockAt(start + t);
+      log.Tick(clock, totalSteps, true);
+      if (log.WorkDue(clock, true)) {
+        log.Work(fs, clock, 0);
+      }
+    }
+    assert(nextResult == resultCount);
 
-    // The early result was folded into a slot of the current interval.
-    log.Tick(clockAt(start + 659), 80, true);
-    log.Tick(clockAt(start + 660), 120, true);
-    clock = clockAt(start + 660);
-    assert(log.WorkDue(clock, true));
-    log.Work(fs, clock, 253);
+    const auto clock = clockAt(start + lastResult);
     const auto got = Flatten(DrainPages(fs, log, 256, clock));
-    assert(got.size() == 2);
-    assert(got[0].epoch == utcBase + 60);
-    assert(got[0].bpm == 70);
-    assert(got[1].epoch == utcBase + 660);
-    assert(got[1].bpm == 75);
-    assert(got[1].steps == 60);
+    assert(got.size() == resultCount + 1);
+    assert(got[0].epoch == utcBase + 600);
+    assert(got[0].bpm == 88);
+    assert(got[0].steps == stepsAt(600));
+    uint32_t stepsSum = 0;
+    for (const auto& rec : got) {
+      stepsSum += rec.steps;
+    }
+    for (uint32_t k = 0; k < resultCount; ++k) {
+      assert(got[k + 1].epoch == utcBase + resultTimes[k]);
+      assert(got[k + 1].bpm == resultBpms[k]);
+    }
+    assert(stepsSum == totalSteps);
   }
 
   void ReplayToInFlightPage(FS& fs, HealthLog& log, const HealthLog::Clock& clock, uint32_t targetToken) {
@@ -1346,8 +1369,8 @@ int main() {
   std::printf("PASS foreground median of slots\n");
   testShortForegroundThenBackground();
   std::printf("PASS short foreground then background\n");
-  testEarlyBackgroundFolded();
-  std::printf("PASS early background folded\n");
+  testEarlyBackgroundClosesAtReading();
+  std::printf("PASS early background closes at reading\n");
   testPowerCutDuringBoundaryAck();
   std::printf("PASS power cut during boundary ack\n");
   testPowerCutDuringFinalAck();

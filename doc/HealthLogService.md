@@ -93,15 +93,18 @@ redelivered from the last acknowledged sequence after reconnect.
 
 There is one fixed interval of 10 minutes holding all readings. It closes:
 
-- on a background heart-rate result, when that result arrives at least 60 s after the
-  previous record;
+- on a successful background heart-rate result, always, so the record's epoch is the
+  time of the reading;
+- on a failed background result, when that result arrives at least 60 s after the previous
+  record;
 - at 600 s with the median of the 20 s slots of foreground readings (each slot holds its
   last reading);
 - at 660 s with `bpm = 0`, when there was no background result and no foreground reading
   (steps are still recorded).
 
 With the screen on and heart rate running continuously this gives 6 records/h. The
-theoretical worst mix of background and foreground closes is just under 11 records/h.
+worst mix of background and foreground closes is under 12 records/h (background results
+and 600 s closes are each at least 600 s apart).
 
 ## Steps reconciliation
 
@@ -110,6 +113,10 @@ phone may already have stored from that live count. For each record the phone st
 `max(0, steps - steps already stored in (previous record epoch, epoch])`, where `steps` is
 the record's step delta. Drain the backlog before subscribing to the live step count;
 otherwise the first live total is booked as one lump at reconnect time.
+
+The live heart rate characteristic is also unchanged, so while connected the same reading
+arrives twice (live and in the health-log record). The phone must store it once: it drops
+the record's `bpm` when a live reading with that `bpm` is already stored for the interval.
 
 ## What a reboot loses
 

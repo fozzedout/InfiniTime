@@ -222,7 +222,9 @@ namespace Pinetime {
       const uint16_t bg = backgroundResult.exchange(0, std::memory_order_relaxed);
       if (bg != 0) {
         const uint8_t bgBpm = static_cast<uint8_t>(bg & 0xFFu);
-        if (backgroundIsTick && elapsed >= backgroundCloseSeconds) {
+        // A successful result is the reading time: folding would stamp the next close
+        // late and lock that phase for every following record.
+        if (backgroundIsTick && (bgBpm != 0 || elapsed >= backgroundCloseSeconds)) {
           const uint8_t closeBpm = bgBpm != 0 ? bgBpm : MedianSlots();
           CloseInterval(clock.uptime, closeBpm, totalSteps);
           return;
