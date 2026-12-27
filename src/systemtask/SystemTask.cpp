@@ -20,7 +20,9 @@
 #include "main.h"
 #include "BootErrors.h"
 #ifdef INFINITIME_SON_BUILD
+#include "Version.h"
 #include "components/datetime/DateTimeController.h"
+#include "components/firmwarevalidator/FirmwareValidator.h"
 #include <chrono>
 #endif
 
@@ -170,6 +172,15 @@ void SystemTask::Work() {
 #ifdef INFINITIME_SON_BUILD
   persistStore.Load(fs);
   healthLog.Load(fs);
+  if constexpr (Controllers::Settings::healthLogEnabled) {
+    static_assert(static_cast<uint8_t>(Pinetime::Drivers::Watchdog::ResetReason::HardReset) == 8,
+                  "Reset reason numbers are stored on flash");
+    // Watchdog::Setup() read and cleared RESETREAS once; GetResetReason() returns the stored value.
+    healthLog.RecordBoot(HealthLogClock().uptime,
+                         static_cast<uint8_t>(watchdog.GetResetReason()),
+                         Controllers::FirmwareValidator {}.IsValidated(),
+                         Pinetime::Version::GitCommitHash());
+  }
 #endif
 #ifdef INFINITIME_POWER_LOG
   {

@@ -118,6 +118,7 @@ namespace Pinetime {
       phoneGone.store(false, std::memory_order_relaxed);
       ClearSlots();
       pendingCount = 0;
+      bootTag = 0;
       tickStarted = false;
       intervalStart = 0;
       loggedSteps = 0;
@@ -168,18 +169,48 @@ namespace Pinetime {
       return static_cast<uint8_t>((static_cast<uint16_t>(sortedSlots[n / 2 - 1]) + sortedSlots[n / 2]) / 2);
     }
 
+    void HealthLog::RecordBoot(uint32_t uptime, uint8_t resetReason, bool validated, const char* commitHash) {
+      uint32_t commit = 0;
+      if (commitHash != nullptr) {
+        bool reading = true;
+        for (uint8_t i = 0; i < 6; ++i) {
+          uint8_t digit = 0;
+          if (reading) {
+            const char c = commitHash[i];
+            if (c == '\0') {
+              reading = false;
+            } else if (c >= '0' && c <= '9') {
+              digit = static_cast<uint8_t>(c - '0');
+            } else if (c >= 'a' && c <= 'f') {
+              digit = static_cast<uint8_t>(c - 'a' + 10);
+            } else if (c >= 'A' && c <= 'F') {
+              digit = static_cast<uint8_t>(c - 'A' + 10);
+            } else {
+              reading = false;
+            }
+          }
+          commit = (commit << 4) | digit;
+        }
+      }
+      bootTag = 0x80000000u | (validated ? (1u << 28) : 0u) | (static_cast<uint32_t>(resetReason & 0x0Fu) << 24) | commit;
+      pending[0] = Pending {uptime, 0, 0, true};
+      pendingCount = 1;
+    }
+
     void HealthLog::CloseInterval(uint32_t uptime, uint8_t bpm, uint32_t totalSteps) {
       const uint32_t delta = totalSteps - loggedSteps;
       const uint16_t steps = delta > 65535u ? 65535u : static_cast<uint16_t>(delta);
       loggedSteps += steps;
       if (pendingCount == pendingCapacity) {
-        const Pending dropped = pending[0];
-        for (uint8_t i = 1; i < pendingCapacity; ++i) {
+        // A boot row stays at pending[0] and takes no steps.
+        const uint8_t first = pending[0].boot ? 1 : 0;
+        const Pending dropped = pending[first];
+        for (uint8_t i = first + 1; i < pendingCapacity; ++i) {
           pending[i - 1] = pending[i];
         }
         --pendingCount;
-        const uint32_t merged = static_cast<uint32_t>(pending[0].steps) + dropped.steps;
-        pending[0].steps = merged > 65535u ? 65535u : static_cast<uint16_t>(merged);
+        const uint32_t merged = static_cast<uint32_t>(pending[first].steps) + dropped.steps;
+        pending[first].steps = merged > 65535u ? 65535u : static_cast<uint16_t>(merged);
       }
       pending[pendingCount] = Pending {uptime, steps, bpm};
       ++pendingCount;
@@ -499,9 +530,16 @@ namespace Pinetime {
           const Pending& p = pending[i];
           const uint32_t epoch = clock.utc - (clock.uptime - p.uptime);
           uint8_t* rec = writeBuffer.data() + static_cast<uint16_t>(i) * recordBytes;
-          WriteU32(rec, epoch);
-          rec[4] = p.bpm;
-          WriteU16(rec + 5, p.steps);
+          if (p.boot) {
+            WriteU32(rec, bootTag);
+            rec[4] = static_cast<uint8_t>(epoch);
+            rec[5] = static_cast<uint8_t>(epoch >> 8);
+            rec[6] = static_cast<uint8_t>(epoch >> 16);
+          } else {
+            WriteU32(rec, epoch);
+            rec[4] = p.bpm;
+            WriteU16(rec + 5, p.steps);
+          }
           rec[7] = Crc8(rec, 7);
         }
 

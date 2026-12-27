@@ -21,9 +21,17 @@ namespace Pinetime {
     // On-flash layout (format changes must use a new directory name):
     //   /hrlog/<8 hex digits>   up to 512 records of 8 bytes = one 4096-byte block
     //     { u32 epoch UTC, u8 bpm, u16 steps, u8 crc8(poly 0x07, init 0xFF) over bytes 0..6 }
+    //     boot row: bytes 0..3 = u32 tag word:
+    //       bit 31 = 1, bits 30..29 = 0, bit 28 = image validated,
+    //       bits 27..24 = reset reason (Watchdog::ResetReason order),
+    //       bits 23..0 = first 6 hex digits of the git commit hash;
+    //       bytes 4..6 = u24 LE, low 24 bits of the boot's epoch UTC;
+    //       byte 7 = crc8 over bytes 0..6.
     //   /hrlog/ack              { u32 token, u8 crc8 over token }
     //   File name = sequence number of the segment's first record.
-    // A record is valid when its CRC matches and epoch is neither 0 nor 0xFFFFFFFF.
+    // Boot rows extend the format compatibly (same directory name): older firmware passes
+    // them through. A reader tests bit 31 of the leading u32 to tell them from samples.
+    // A record is valid when its CRC matches and the leading u32 is neither 0 nor 0xFFFFFFFF.
     class HealthLog {
     public:
       struct Clock {
@@ -58,6 +66,7 @@ namespace Pinetime {
       void OnPhoneGone();
 
       void Load(FS& fs);
+      void RecordBoot(uint32_t uptime, uint8_t resetReason, bool validated, const char* commitHash);
       void Tick(const Clock& clock, uint32_t totalSteps, bool backgroundIsTick);
       bool WorkDue(const Clock& clock, bool screenOff) const;
       void Work(FS& fs, const Clock& clock, uint16_t maxPayload);
@@ -79,6 +88,7 @@ namespace Pinetime {
         uint32_t uptime = 0;
         uint16_t steps = 0;
         uint8_t bpm = 0;
+        bool boot = false;
       };
 
       std::atomic<uint8_t> foregroundBpm {0};
@@ -91,6 +101,7 @@ namespace Pinetime {
       std::array<uint8_t, slotCount> slotBpm {};
       std::array<uint8_t, slotCount> sortedSlots {};
       std::array<Pending, pendingCapacity> pending {};
+      uint32_t bootTag = 0;
       uint8_t pendingCount = 0;
       bool tickStarted = false;
       uint32_t intervalStart = 0;

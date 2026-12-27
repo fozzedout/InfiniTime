@@ -37,6 +37,21 @@ namespace {
            (static_cast<uint32_t>(p[3]) << 24);
   }
 
+  uint8_t Crc8(const uint8_t* data, uint16_t len) {
+    uint8_t crc = 0xFF;
+    for (uint16_t i = 0; i < len; ++i) {
+      crc ^= data[i];
+      for (uint8_t bit = 0; bit < 8; ++bit) {
+        if ((crc & 0x80u) != 0) {
+          crc = static_cast<uint8_t>((crc << 1) ^ 0x07u);
+        } else {
+          crc = static_cast<uint8_t>(crc << 1);
+        }
+      }
+    }
+    return crc;
+  }
+
   uint8_t ReadU8Hex(const char* name, uint8_t index) {
     const char c = name[index];
     if (c >= '0' && c <= '9') {
@@ -1270,6 +1285,151 @@ namespace {
     assert(page.token == 10);
   }
 
+  void testBootRowFormat() {
+    ResetAll();
+    FS fs;
+    fs.Init();
+    HealthLog log;
+    log.Load(fs);
+
+    const uint32_t start = 1000;
+    const uint32_t utcBase = 1700000000;
+    auto clockAt = [&](uint32_t up) { return HealthLog::Clock {up, utcBase + (up - start), true}; };
+    log.RecordBoot(start, 2, true, "d56dcb6c");
+    log.Tick(clockAt(start), 0, true);
+    log.Tick(clockAt(start + 30), 0, true);
+    log.OnBackgroundMeasurementFinished(60);
+    log.Tick(clockAt(start + 60), 10, true);
+
+    const auto clock = clockAt(start + 60);
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 0);
+
+    uint8_t expectedBoot[8] = {};
+    const uint32_t tag = 0x92d56dcbu;
+    expectedBoot[0] = static_cast<uint8_t>(tag);
+    expectedBoot[1] = static_cast<uint8_t>(tag >> 8);
+    expectedBoot[2] = static_cast<uint8_t>(tag >> 16);
+    expectedBoot[3] = static_cast<uint8_t>(tag >> 24);
+    const uint32_t bootEpoch = utcBase;
+    expectedBoot[4] = static_cast<uint8_t>(bootEpoch);
+    expectedBoot[5] = static_cast<uint8_t>(bootEpoch >> 8);
+    expectedBoot[6] = static_cast<uint8_t>(bootEpoch >> 16);
+    expectedBoot[7] = Crc8(expectedBoot, 7);
+
+    uint8_t expectedNormal[8] = {};
+    const uint32_t normalEpoch = utcBase + 60;
+    expectedNormal[0] = static_cast<uint8_t>(normalEpoch);
+    expectedNormal[1] = static_cast<uint8_t>(normalEpoch >> 8);
+    expectedNormal[2] = static_cast<uint8_t>(normalEpoch >> 16);
+    expectedNormal[3] = static_cast<uint8_t>(normalEpoch >> 24);
+    expectedNormal[4] = 60;
+    expectedNormal[5] = 10;
+    expectedNormal[6] = 0;
+    expectedNormal[7] = Crc8(expectedNormal, 7);
+
+    lfs_info info {};
+    assert(fs.Stat("/hrlog/00000000", &info) >= 0);
+    assert(info.size == 16);
+    lfs_file_t file {};
+    assert(fs.FileOpen(&file, "/hrlog/00000000", LFS_O_RDONLY) >= 0);
+    uint8_t flashBytes[16] = {};
+    assert(fs.FileRead(&file, flashBytes, sizeof(flashBytes)) == static_cast<int>(sizeof(flashBytes)));
+    assert(fs.FileClose(&file) == 0);
+    assert(std::memcmp(flashBytes, expectedBoot, 8) == 0);
+    assert(std::memcmp(flashBytes + 8, expectedNormal, 8) == 0);
+
+    log.OnPhoneRequest();
+    assert(log.WorkDue(clock, true));
+    log.Work(fs, clock, 253);
+    assert(log.PageSize() == 8 + 2 * 7);
+    assert(log.Page()[1] == 2);
+    assert(std::memcmp(log.Page() + 8, expectedBoot, 7) == 0);
+    assert(std::memcmp(log.Page() + 15, expectedNormal, 7) == 0);
+    const ParsedPage page = ParsePage(log.Page(), log.PageSize());
+    assert(page.records.size() == 2);
+    assert(page.records[0].epoch == 0x92d56dcb);
+    assert(page.records[1].epoch == normalEpoch);
+    assert(page.records[1].bpm == 60);
+    assert(page.records[1].steps == 10);
+  }
+
+  void testBootRowSurvivesPendingOverflow() {
+    ResetAll();
+    FS fs;
+    fs.Init();
+    HealthLog log;
+    log.Load(fs);
+
+    const uint32_t start = 1000;
+    log.RecordBoot(start, 1, false, "abcdef");
+    uint32_t totalSteps = 0;
+    for (uint32_t k = 1; k <= 10; ++k) {
+      totalSteps += 10;
+      const uint32_t up = start + k * 60;
+      log.OnBackgroundMeasurementFinished(static_cast<uint8_t>(70 + k));
+      log.Tick(HealthLog::Clock {up, 0, false}, totalSteps, true);
+    }
+
+    const uint32_t setUptime = start + 1000;
+    const uint32_t setUtc = 1700000000;
+    log.Tick(HealthLog::Clock {setUptime, setUtc, true}, totalSteps, false);
+    const HealthLog::Clock flushClock {setUptime + 31, setUtc + 31, true};
+    log.Tick(flushClock, totalSteps, false);
+
+    const auto pages = DrainPages(fs, log, 256, flushClock);
+    const auto got = Flatten(pages);
+    assert(got.size() == 8);
+    assert(got[0].epoch == 0x81abcdefu);
+    const uint32_t expectedBootEpoch = flushClock.utc - (flushClock.uptime - start);
+    const uint32_t storedLow24 = static_cast<uint32_t>(got[0].bpm) | (static_cast<uint32_t>(got[0].steps) << 8);
+    assert(storedLow24 == (expectedBootEpoch & 0xFFFFFFu));
+    uint32_t stepsSum = 0;
+    for (size_t i = 1; i < got.size(); ++i) {
+      stepsSum += got[i].steps;
+    }
+    assert(stepsSum == totalSteps);
+  }
+
+  void testBootCommitHashParsing() {
+    struct Case {
+      const char* hash;
+      uint32_t commit;
+    };
+    const Case cases[] = {
+      {"", 0x000000},
+      {"abc", 0xabc000},
+      {"Ab12", 0xab1200},
+      {"12345678", 0x123456},
+      {"12zz", 0x120000},
+      {"zzzz", 0x000000},
+    };
+    for (const auto& c : cases) {
+      ResetAll();
+      FS fs;
+      fs.Init();
+      HealthLog log;
+      log.Load(fs);
+
+      const uint32_t start = 1000;
+      const uint32_t utcBase = 1700000000;
+      auto clockAt = [&](uint32_t up) { return HealthLog::Clock {up, utcBase + (up - start), true}; };
+      log.RecordBoot(start, 0, false, c.hash);
+      log.Tick(clockAt(start), 0, true);
+      log.Tick(clockAt(start + 30), 0, true);
+      const auto clock = clockAt(start + 30);
+      assert(log.WorkDue(clock, true));
+      log.Work(fs, clock, 0);
+      log.OnPhoneRequest();
+      assert(log.WorkDue(clock, true));
+      log.Work(fs, clock, 253);
+      assert(log.PageSize() == 15);
+      const ParsedPage page = ParsePage(log.Page(), log.PageSize());
+      assert(page.records.size() == 1);
+      assert(page.records[0].epoch == (0x80000000u | c.commit));
+    }
+  }
+
   void PrintEraseRates() {
     const uint32_t days = 7;
     const uint32_t records = 144 * days;
@@ -1379,6 +1539,12 @@ int main() {
   std::printf("PASS streaming append push rules\n");
   testAllCorruptBacklog();
   std::printf("PASS all-corrupt backlog\n");
+  testBootRowFormat();
+  std::printf("PASS boot row format\n");
+  testBootRowSurvivesPendingOverflow();
+  std::printf("PASS boot row survives pending overflow\n");
+  testBootCommitHashParsing();
+  std::printf("PASS boot commit hash parsing\n");
   PrintEraseRates();
   return 0;
 }
