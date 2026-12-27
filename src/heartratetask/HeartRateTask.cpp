@@ -14,7 +14,8 @@ using namespace Pinetime::Applications;
 
 namespace {
   constexpr TickType_t backgroundMeasurementTimeLimit = 30 * configTICK_RATE_HZ;
-  constexpr TickType_t readingHoldLimit = 30 * configTICK_RATE_HZ;
+  // Bridges short dropouts only: a longer hold leaves a stale value on screen while the real rate climbs
+  constexpr TickType_t readingHoldLimit = 3 * configTICK_RATE_HZ;
   constexpr uint8_t readFailureRecoveryLimit = 3;
   constexpr uint16_t maxBridgedSamples = 1;
 }
@@ -370,6 +371,10 @@ void HeartRateTask::HandleSensorData() {
     holdingReading = false;
     lastGoodReadingTime = now;
     sensorRecoveryUsed = false;
+    // The running average trails a changing rate by several seconds, so only background readings use it
+    if (state == States::ForegroundMeasuring) {
+      bpm = ppg.LatestHeartRate();
+    }
     controller.Update(Controllers::HeartRateController::States::Running, static_cast<uint8_t>(bpm));
     if (state == States::BackgroundMeasuring) {
       FinishBackgroundAttempt(static_cast<uint8_t>(bpm));

@@ -22,6 +22,10 @@ namespace Pinetime {
       bool HasFreshPeak() const {
         return freshPeak;
       }
+      // BPM from the newest analysis alone, without the running average (0 if it was rejected)
+      int LatestHeartRate() const {
+        return static_cast<int>((dataAverage[avgIndex] * 60.0f) + 0.5f);
+      }
       static constexpr int deltaTms = 100;
       // Daq dataLength: Must be power of 2
       static constexpr uint16_t dataLength = 64;
