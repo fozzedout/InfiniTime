@@ -118,7 +118,14 @@ SystemTask::SystemTask(Drivers::SpiMaster& spi,
 
 void SystemTask::Start() {
   systemTasksMsgQueue = xQueueCreate(10, 1);
-  if (pdPASS != xTaskCreate(SystemTask::Process, "MAIN", 350, this, 1, &taskHandle)) {
+#ifdef INFINITIME_SON_BUILD
+  // 700 words: with LTO, Work() plus a littlefs write (PersistCommit, health log) needs up to about 1.9 KB, and an
+  // overflow lands in the message queue allocated just before it and ends as a watchdog reset.
+  constexpr uint16_t stackWords = 700;
+#else
+  constexpr uint16_t stackWords = 350;
+#endif
+  if (pdPASS != xTaskCreate(SystemTask::Process, "MAIN", stackWords, this, 1, &taskHandle)) {
     APP_ERROR_HANDLER(NRF_ERROR_NO_MEM);
   }
 }
