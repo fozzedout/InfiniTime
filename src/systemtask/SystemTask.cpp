@@ -461,7 +461,9 @@ void SystemTask::Work() {
             break;
           }
 #endif
-          motionSensor.ResetStepCounter();
+          if (!motionSensor.ResetStepCounter()) {
+            NRF_LOG_WARNING("Step counter reset failed");
+          }
           motionController.AdvanceDay();
           break;
         case Messages::OnNewHour:

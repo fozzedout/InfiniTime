@@ -68,8 +68,8 @@ namespace Pinetime {
       uint32_t TotalSteps() const {
         return totalSteps;
       }
-      // Update runs every 100 ms, so a larger delta is an I2C read that returned 0
-      // (or a late midnight reset), not real steps in one tick.
+      // Update runs every 100 ms, so a delta larger than this in one tick is a corrupt
+      // reading, not real steps.
       static constexpr uint32_t maxStepsPerUpdate = 100;
 #endif
 
@@ -115,7 +115,9 @@ namespace Pinetime {
 
 #ifdef INFINITIME_SON_BUILD
       uint32_t totalSteps = 0;
-      uint32_t stepsBaseline = 0;
+      int32_t stepsBaseline = 0;
+      uint32_t lastSensorSteps = 0;
+      bool restoreApplied = false;
       uint32_t activeMinutes = 0;
       uint32_t activityStartSteps = 0;
       uint32_t activityDayKey = 0xFFFFFFFFU;

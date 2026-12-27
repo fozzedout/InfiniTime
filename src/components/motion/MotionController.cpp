@@ -39,7 +39,9 @@ namespace {
 
 void MotionController::AdvanceDay() {
 #ifdef INFINITIME_SON_BUILD
-  stepsBaseline = 0;
+  stepsBaseline = -static_cast<int32_t>(lastSensorSteps);
+  currentTripSteps = 0;
+  restoreApplied = false;
   activeMinutes = 0;
   activityStartSteps = 0;
   activityDayKey = 0xFFFFFFFFU;
@@ -54,7 +56,23 @@ void MotionController::AdvanceDay() {
 
 void MotionController::Update(int16_t x, int16_t y, int16_t z, uint32_t sensorSteps) {
 #ifdef INFINITIME_SON_BUILD
-  const uint32_t nbSteps = sensorSteps + stepsBaseline;
+  uint32_t nbSteps;
+  if (sensorSteps == 0) {
+    // Failed read and a cleared counter cannot be told apart yet: hold today's count.
+    nbSteps = NbSteps(Days::Today);
+  } else if (sensorSteps < lastSensorSteps && sensorSteps <= maxStepsPerUpdate) {
+    // The sensor counter was cleared: continue counting on top of today's count.
+    const uint32_t today = NbSteps(Days::Today);
+    stepsBaseline = static_cast<int32_t>(today);
+    nbSteps = today + sensorSteps;
+    lastSensorSteps = sensorSteps;
+  } else {
+    // A drop to more than maxStepsPerUpdate is a corrupt read; following the level
+    // self-heals on the next good read.
+    const int32_t today = static_cast<int32_t>(sensorSteps) + stepsBaseline;
+    nbSteps = today > 0 ? static_cast<uint32_t>(today) : 0;
+    lastSensorSteps = sensorSteps;
+  }
 #else
   const uint32_t nbSteps = sensorSteps;
 #endif
@@ -94,9 +112,7 @@ void MotionController::Update(int16_t x, int16_t y, int16_t z, uint32_t sensorSt
   if (deltaSteps > 0) {
     currentTripSteps += deltaSteps;
 #ifdef INFINITIME_SON_BUILD
-    // A failed I2C read returns 0 steps and the next good read then looks like a jump of
-    // the whole day (same after a late midnight sensor reset). Only totalSteps ignores
-    // those jumps; currentTripSteps keeps its existing behaviour.
+    // Guard against corrupt jumps; currentTripSteps keeps its existing behaviour.
     if (deltaSteps <= static_cast<int32_t>(maxStepsPerUpdate)) {
       totalSteps += static_cast<uint32_t>(deltaSteps);
     }
@@ -214,11 +230,12 @@ void MotionController::UpdateActivity(uint32_t dayKey, uint16_t minuteOfDay, uin
 // Restore may happen provisionally right after boot before the clock is set, or once the clock is
 // valid (see SystemTask), so steps counted since boot are already in the sensor counter and in the
 // live step/trip/activity state. Merge instead of overwriting: the saved step count joins the
-// baseline (NbSteps = sensorSteps + baseline) and today's cached count, while activityStartSteps
-// moves by the same saved count so the carried step delta ignores the restored steps and
-// only sees motion since boot.
+// baseline (NbSteps = max(0, sensorSteps + baseline)) and today's cached count, while
+// activityStartSteps moves by the same saved count so the carried step delta ignores the restored
+// steps and only sees motion since boot.
 void MotionController::Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSteps, uint32_t activeMinutes) {
-  stepsBaseline += steps;
+  restoreApplied = true;
+  stepsBaseline += static_cast<int32_t>(steps);
   SetSteps(Days::Today, NbSteps(Days::Today) + steps);
   currentTripSteps += tripSteps;
   activityStartSteps += steps;
@@ -234,8 +251,12 @@ void MotionController::Restore(uint32_t dayKey, uint32_t steps, uint32_t tripSte
 }
 
 void MotionController::UndoRestore(uint32_t steps, uint32_t tripSteps) {
+  if (!restoreApplied) {
+    return;
+  }
+  restoreApplied = false;
   // Active minutes are not touched: UpdateActivity resets them itself when the day key changes.
-  stepsBaseline -= std::min<uint32_t>(steps, stepsBaseline);
+  stepsBaseline -= static_cast<int32_t>(steps);
   const uint32_t today = NbSteps(Days::Today);
   SetSteps(Days::Today, today - std::min<uint32_t>(steps, today));
   currentTripSteps -= std::min<uint32_t>(tripSteps, currentTripSteps);

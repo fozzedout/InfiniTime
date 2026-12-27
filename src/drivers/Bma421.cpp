@@ -134,8 +134,8 @@ bool Bma421::IsOk() const {
   return isOk;
 }
 
-void Bma421::ResetStepCounter() {
-  bma423_reset_step_counter(&bma);
+bool Bma421::ResetStepCounter() {
+  return bma423_reset_step_counter(&bma) == BMA4_OK;
 }
 
 void Bma421::SoftReset() {

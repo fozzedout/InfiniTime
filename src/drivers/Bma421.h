@@ -27,7 +27,7 @@ namespace Pinetime {
       void SoftReset();
       void Init();
       Values Process();
-      void ResetStepCounter();
+      bool ResetStepCounter();
 
       void Read(uint8_t registerAddress, uint8_t* buffer, size_t size);
       void Write(uint8_t registerAddress, const uint8_t* data, size_t size);
