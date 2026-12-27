@@ -17,6 +17,11 @@ namespace Pinetime {
       int8_t Preprocess(uint16_t hrs, uint16_t als);
       int HeartRate();
       void Reset(bool resetDaqBuffer);
+      void BridgeMissedSample(uint16_t nextHrs);
+
+      bool HasFreshPeak() const {
+        return freshPeak;
+      }
       static constexpr int deltaTms = 100;
       // Daq dataLength: Must be power of 2
       static constexpr uint16_t dataLength = 64;
@@ -47,10 +52,13 @@ namespace Pinetime {
       static constexpr float minHR = 40.0f / 60.0f;
       // Maximum HR (Hz)
       static constexpr float maxHR = 230.0f / 60.0f;
-      // Threshold for high DC level after filtering
-      static constexpr float dcThreshold = 0.5f;
       // ALS detection factor
-      static constexpr float alsFactor = 2.0f;
+      static constexpr uint32_t alsFactor = 2;
+      // Minimum ALS margin above baseline (counts)
+      static constexpr uint16_t alsMinMargin = 64;
+      // Consecutive ALS samples above threshold before contact loss
+      static constexpr uint8_t alsExcursionLimit = 3;
+      static constexpr uint16_t alsBaselineDivisor = 8;
 
       // Raw ADC data
       std::array<uint16_t, dataLength> dataHRS;
@@ -66,11 +74,13 @@ namespace Pinetime {
       uint16_t avgIndex = 0;
       uint16_t spectralAvgCount = 0;
       float lastPeakLocation = 0.0f;
-      uint16_t alsThreshold = UINT16_MAX;
-      uint16_t alsValue = 0;
+      uint16_t alsBaseline = 0;
+      bool alsBaselineValid = false;
+      uint8_t alsExcursions = 0;
       uint16_t dataIndex = 0;
       float peakLocation;
       bool resetSpectralAvg = true;
+      bool freshPeak = false;
       bool enoughData = false;
 
       int ProcessHeartRate(bool init);

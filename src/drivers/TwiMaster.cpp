@@ -5,6 +5,19 @@
 
 using namespace Pinetime::Drivers;
 
+namespace {
+  void ClearEvents(NRF_TWIM_Type* twi) {
+    twi->EVENTS_LASTRX = 0;
+    twi->EVENTS_LASTTX = 0;
+    twi->EVENTS_RXSTARTED = 0;
+    twi->EVENTS_TXSTARTED = 0;
+    twi->EVENTS_STOPPED = 0;
+    twi->EVENTS_SUSPENDED = 0;
+    twi->EVENTS_ERROR = 0;
+    twi->ERRORSRC = twi->ERRORSRC;
+  }
+}
+
 // TODO use shortcut to automatically send STOP when receive LastTX, for example
 // TODO use DMA/IRQ
 
@@ -52,7 +65,9 @@ TwiMaster::ErrorCodes TwiMaster::Read(uint8_t deviceAddress, uint8_t registerAdd
   xSemaphoreTake(mutex, portMAX_DELAY);
   Wakeup();
   auto ret = Write(deviceAddress, &registerAddress, 1, false);
-  ret = Read(deviceAddress, data, size, true);
+  if (ret == ErrorCodes::NoError) {
+    ret = Read(deviceAddress, data, size, true);
+  }
   Sleep();
   xSemaphoreGive(mutex);
   return ret;
@@ -71,6 +86,7 @@ TwiMaster::ErrorCodes TwiMaster::Write(uint8_t deviceAddress, uint8_t registerAd
 }
 
 TwiMaster::ErrorCodes TwiMaster::Read(uint8_t deviceAddress, uint8_t* buffer, size_t size, bool stop) {
+  ClearEvents(twiBaseAddress);
   twiBaseAddress->ADDRESS = deviceAddress;
   twiBaseAddress->TASKS_RESUME = 0x1UL;
   twiBaseAddress->RXD.PTR = (uint32_t) buffer;
@@ -100,18 +116,32 @@ TwiMaster::ErrorCodes TwiMaster::Read(uint8_t deviceAddress, uint8_t* buffer, si
     twiBaseAddress->EVENTS_STOPPED = 0x0UL;
   } else {
     twiBaseAddress->TASKS_SUSPEND = 0x1UL;
-    while (!twiBaseAddress->EVENTS_SUSPENDED)
+    while (!twiBaseAddress->EVENTS_SUSPENDED && !twiBaseAddress->EVENTS_ERROR)
       ;
     twiBaseAddress->EVENTS_SUSPENDED = 0x0UL;
+    if (twiBaseAddress->EVENTS_ERROR) {
+      twiBaseAddress->TASKS_RESUME = 0x1UL;
+      twiBaseAddress->TASKS_STOP = 0x1UL;
+      while (!twiBaseAddress->EVENTS_STOPPED)
+        ;
+      twiBaseAddress->EVENTS_STOPPED = 0x0UL;
+    }
   }
 
   if (twiBaseAddress->EVENTS_ERROR) {
     twiBaseAddress->EVENTS_ERROR = 0x0UL;
+    uint32_t error = twiBaseAddress->ERRORSRC;
+    twiBaseAddress->ERRORSRC = error;
+    return ErrorCodes::TransactionFailed;
+  }
+  if (twiBaseAddress->RXD.AMOUNT != size) {
+    return ErrorCodes::TransactionFailed;
   }
   return ErrorCodes::NoError;
 }
 
 TwiMaster::ErrorCodes TwiMaster::Write(uint8_t deviceAddress, const uint8_t* data, size_t size, bool stop) {
+  ClearEvents(twiBaseAddress);
   twiBaseAddress->ADDRESS = deviceAddress;
   twiBaseAddress->TASKS_RESUME = 0x1UL;
   twiBaseAddress->TXD.PTR = (uint32_t) data;
@@ -141,15 +171,23 @@ TwiMaster::ErrorCodes TwiMaster::Write(uint8_t deviceAddress, const uint8_t* dat
     twiBaseAddress->EVENTS_STOPPED = 0x0UL;
   } else {
     twiBaseAddress->TASKS_SUSPEND = 0x1UL;
-    while (!twiBaseAddress->EVENTS_SUSPENDED)
+    while (!twiBaseAddress->EVENTS_SUSPENDED && !twiBaseAddress->EVENTS_ERROR)
       ;
     twiBaseAddress->EVENTS_SUSPENDED = 0x0UL;
+    if (twiBaseAddress->EVENTS_ERROR) {
+      twiBaseAddress->TASKS_RESUME = 0x1UL;
+      twiBaseAddress->TASKS_STOP = 0x1UL;
+      while (!twiBaseAddress->EVENTS_STOPPED)
+        ;
+      twiBaseAddress->EVENTS_STOPPED = 0x0UL;
+    }
   }
 
   if (twiBaseAddress->EVENTS_ERROR) {
     twiBaseAddress->EVENTS_ERROR = 0x0UL;
     uint32_t error = twiBaseAddress->ERRORSRC;
     twiBaseAddress->ERRORSRC = error;
+    return ErrorCodes::TransactionFailed;
   }
 
   return ErrorCodes::NoError;

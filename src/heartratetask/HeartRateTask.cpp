@@ -2,6 +2,7 @@
 #include <drivers/Hrs3300.h>
 #include <components/heartrate/HeartRateController.h>
 #include <limits>
+#include <nrf_log.h>
 
 #ifdef INFINITIME_POWER_LOG
 #include "components/powerlog/PowerLog.h"
@@ -14,6 +15,25 @@ using namespace Pinetime::Applications;
 namespace {
   constexpr TickType_t backgroundMeasurementTimeLimit = 30 * configTICK_RATE_HZ;
   constexpr TickType_t readingHoldLimit = 30 * configTICK_RATE_HZ;
+  constexpr uint8_t readFailureRecoveryLimit = 3;
+  constexpr uint16_t maxBridgedSamples = 1;
+}
+
+TickType_t HeartRateTask::SampleOffset(uint32_t periods) {
+  // Target system tick is the elapsed sensor ticks multiplied by the sensor tick duration (i.e. the elapsed time)
+  // multiplied by the system tick rate
+  // Since the sensor tick duration is a whole number of milliseconds, we compute in milliseconds and then divide by 1000
+  // To avoid the number of milliseconds overflowing a u32, we take a factor of 2 out of the divisor and dividend
+  // (1024 / 2) * 65536 * 100 = 3355443200 which is less than 2^32
+
+  // Guard against future tick rate changes
+  static_assert((configTICK_RATE_HZ / 2ULL) * (std::numeric_limits<uint16_t>::max() + 1ULL) *
+                    static_cast<uint64_t>((Pinetime::Controllers::Ppg::deltaTms)) <
+                  std::numeric_limits<uint32_t>::max(),
+                "Overflow");
+  return Utility::RoundedDiv(static_cast<uint32_t>(configTICK_RATE_HZ / 2) * periods *
+                               static_cast<uint32_t>((Pinetime::Controllers::Ppg::deltaTms)),
+                             static_cast<uint32_t>(1000 / 2));
 }
 
 std::optional<TickType_t> HeartRateTask::BackgroundMeasurementInterval() const {
@@ -36,31 +56,16 @@ TickType_t HeartRateTask::CurrentTaskDelay() {
   auto backgroundPeriod = BackgroundMeasurementInterval();
   TickType_t currentTime = xTaskGetTickCount();
   auto CalculateSleepTicks = [&]() {
-    TickType_t elapsed = currentTime - measurementStartTime;
-
-    // Target system tick is the elapsed sensor ticks multiplied by the sensor tick duration (i.e. the elapsed time)
-    // multiplied by the system tick rate
-    // Since the sensor tick duration is a whole number of milliseconds, we compute in milliseconds and then divide by 1000
-    // To avoid the number of milliseconds overflowing a u32, we take a factor of 2 out of the divisor and dividend
-    // (1024 / 2) * 65536 * 100 = 3355443200 which is less than 2^32
-
-    // Guard against future tick rate changes
-    static_assert((configTICK_RATE_HZ / 2ULL) * (std::numeric_limits<decltype(count)>::max() + 1ULL) *
-                      static_cast<uint64_t>((Pinetime::Controllers::Ppg::deltaTms)) <
-                    std::numeric_limits<uint32_t>::max(),
-                  "Overflow");
-    TickType_t elapsedTarget = Utility::RoundedDiv(static_cast<uint32_t>(configTICK_RATE_HZ / 2) * (static_cast<uint32_t>(count) + 1U) *
-                                                     static_cast<uint32_t>((Pinetime::Controllers::Ppg::deltaTms)),
-                                                   static_cast<uint32_t>(1000 / 2));
-
-    // On count overflow, reset both count and start time
+    // On count overflow, advance start time seamlessly and reset count
     // Count is 16bit to avoid overflow in elapsedTarget
     // Count overflows every 100ms * u16 max = ~2 hours, much more often than the tick count (~48 days)
     // So no need to check for tick count overflow
     if (count == std::numeric_limits<decltype(count)>::max()) {
+      measurementStartTime += SampleOffset(count);
       count = 0;
-      measurementStartTime = currentTime;
     }
+    TickType_t elapsed = currentTime - measurementStartTime;
+    TickType_t elapsedTarget = SampleOffset(count + 1U);
     if (elapsedTarget > elapsed) {
       return elapsedTarget - elapsed;
     }
@@ -149,9 +154,11 @@ void HeartRateTask::Work() {
           newState = States::ForegroundMeasuring;
           valueCurrentlyShown = false;
           holdingReading = false;
+          controller.Update(Controllers::HeartRateController::States::NotEnoughData, controller.HeartRate());
           break;
         case Messages::Disable:
           newState = States::Disabled;
+          controller.Update(Controllers::HeartRateController::States::Stopped, controller.HeartRate());
           break;
       }
     }
@@ -161,9 +168,13 @@ void HeartRateTask::Work() {
       newState = States::Waiting;
     }
 
+    const bool measuring = newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring;
+    const bool wasMeasuring = state == States::ForegroundMeasuring || state == States::BackgroundMeasuring;
+    if (measuring && newState != state) {
+      BeginAttempt();
+    }
     // Apply state transition (switch sensor on/off)
-    if ((newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring) &&
-        (state == States::Waiting || state == States::Disabled)) {
+    if (measuring && !wasMeasuring) {
       StartMeasurement();
 #ifdef INFINITIME_POWER_LOG
       {
@@ -175,8 +186,7 @@ void HeartRateTask::Work() {
         }
       }
 #endif
-    } else if ((newState == States::Waiting || newState == States::Disabled) &&
-               (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring)) {
+    } else if (!measuring && wasMeasuring) {
       StopMeasurement();
     }
     state = newState;
@@ -185,24 +195,65 @@ void HeartRateTask::Work() {
 #endif
 
     if (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring) {
-      HandleSensorData();
-      count++;
+      if (CurrentTaskDelay() == 0) {
+        const TickType_t elapsed = xTaskGetTickCount() - measurementStartTime;
+        while (count < std::numeric_limits<decltype(count)>::max() && elapsed >= SampleOffset(count + 2U)) {
+          count++;
+          if (missedSamples < std::numeric_limits<decltype(missedSamples)>::max()) {
+            missedSamples++;
+          }
+        }
+        HandleSensorData();
+        count++;
+      }
     }
   }
 }
 
-void HeartRateTask::PushMessage(HeartRateTask::Messages msg) {
-  BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-  xQueueSendFromISR(messageQueue, &msg, &xHigherPriorityTaskWoken);
-  portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+bool HeartRateTask::PushMessage(HeartRateTask::Messages msg) {
+  if (xQueueSend(messageQueue, &msg, pdMS_TO_TICKS(100)) != pdTRUE) {
+    NRF_LOG_WARNING("HR task queue full");
+    return false;
+  }
+  return true;
+}
+
+void HeartRateTask::BeginAttempt() {
+  attemptStartTime = xTaskGetTickCount();
+  measurementSucceeded = false;
+  sensorRecoveryUsed = false;
+}
+
+void HeartRateTask::FinishBackgroundAttempt([[maybe_unused]] uint8_t bpm) {
+  // Schedule from the start of the attempt to keep a constant background period
+  lastMeasurementTime = attemptStartTime;
+  // If the next one is already due the sensor stays on, and that attempt starts here
+  BeginAttempt();
+#ifdef INFINITIME_SON_BUILD
+  controller.OnBackgroundMeasurementFinished(bpm);
+#endif
+}
+
+void HeartRateTask::RecoverSensor() {
+  if (sensorRecoveryUsed) {
+    return;
+  }
+  sensorRecoveryUsed = true;
+  if (!heartRateSensor.Reconfigure()) {
+    NRF_LOG_INFO("HR sensor reconfigure failed");
+  }
 }
 
 void HeartRateTask::StartMeasurement() {
-  heartRateSensor.Enable();
+  const bool started = heartRateSensor.Enable();
   ppg.Reset(true);
   vTaskDelay(100);
-  measurementSucceeded = false;
+  if (!started) {
+    RecoverSensor();
+  }
   holdingReading = false;
+  consecutiveReadFailures = 0;
+  missedSamples = 0;
   count = 0;
   measurementStartTime = xTaskGetTickCount();
 #ifdef INFINITIME_POWER_LOG
@@ -215,9 +266,12 @@ void HeartRateTask::StartMeasurement() {
 }
 
 void HeartRateTask::StopMeasurement() {
-  heartRateSensor.Disable();
+  const bool stopped = heartRateSensor.Disable();
   ppg.Reset(true);
   vTaskDelay(100);
+  if (!stopped) {
+    heartRateSensor.Disable();
+  }
 #ifdef INFINITIME_POWER_LOG
   {
     // Bank the sensor-on ticks of this measurement; the running one is added at record time.
@@ -231,36 +285,59 @@ void HeartRateTask::StopMeasurement() {
 }
 
 void HeartRateTask::HandleSensorData() {
-  auto sensorData = heartRateSensor.ReadHrsAls();
-  int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
-  int bpm = ppg.HeartRate();
+  const auto sensorData = heartRateSensor.ReadHrsAls();
   const TickType_t now = xTaskGetTickCount();
 
-  // Ambient light detected
-  if (ambient > 0) {
-    // Reset all DAQ buffers
-    ppg.Reset(true);
-    if (state == States::ForegroundMeasuring && valueCurrentlyShown && (now - lastGoodReadingTime) < readingHoldLimit) {
+  auto DropReading = [this](Controllers::HeartRateController::States shownState, TickType_t time) {
+    if (state == States::ForegroundMeasuring && valueCurrentlyShown && (time - lastGoodReadingTime) < readingHoldLimit) {
       holdingReading = true;
     } else {
-      controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
+      controller.Update(shownState, 0);
       valueCurrentlyShown = false;
       holdingReading = false;
     }
-    bpm = 0;
+  };
+
+  int bpm = 0;
+  if (!sensorData.has_value()) {
+    if (missedSamples < std::numeric_limits<decltype(missedSamples)>::max()) {
+      missedSamples++;
+    }
+    if (consecutiveReadFailures < std::numeric_limits<decltype(consecutiveReadFailures)>::max()) {
+      consecutiveReadFailures++;
+    }
+    if (consecutiveReadFailures == readFailureRecoveryLimit) {
+      RecoverSensor();
+    }
+  }
+
+  // The FFT needs evenly spaced samples: a longer gap means starting a new window
+  if (missedSamples > maxBridgedSamples) {
+    ppg.Reset(true);
+    DropReading(Controllers::HeartRateController::States::NotEnoughData, now);
+  }
+
+  if (sensorData.has_value()) {
+    if (missedSamples == maxBridgedSamples) {
+      ppg.BridgeMissedSample(sensorData->hrs);
+    }
+    missedSamples = 0;
+    consecutiveReadFailures = 0;
+    const int8_t ambient = ppg.Preprocess(sensorData->hrs, sensorData->als);
+    if (ambient > 0) {
+      // Contact lost: reset all DAQ buffers
+      ppg.Reset(true);
+      DropReading(Controllers::HeartRateController::States::NotEnoughData, now);
+    } else {
+      bpm = ppg.HeartRate();
+    }
   }
 
   // Reset requested, or not enough data
   if (bpm == -1) {
     // Reset all DAQ buffers except HRS buffer
     ppg.Reset(false);
-    if (state == States::ForegroundMeasuring && valueCurrentlyShown && (now - lastGoodReadingTime) < readingHoldLimit) {
-      holdingReading = true;
-    } else {
-      controller.Update(Controllers::HeartRateController::States::Running, 0);
-      valueCurrentlyShown = false;
-      holdingReading = false;
-    }
+    DropReading(Controllers::HeartRateController::States::Running, now);
     bpm = 0;
   } else if (bpm == -2) {
     // Not enough data
@@ -270,31 +347,39 @@ void HeartRateTask::HandleSensorData() {
     }
   }
 
+  // Only the running average is left: keep showing the last reading, but it is not a new one
+  if (bpm != 0 && !ppg.HasFreshPeak()) {
+    holdingReading = valueCurrentlyShown;
+    bpm = 0;
+  }
+
+  // Checked before accepting a reading, so that a late sample cannot complete an expired attempt
+  if (state == States::BackgroundMeasuring && (now - attemptStartTime) >= backgroundMeasurementTimeLimit) {
+    controller.Update(Controllers::HeartRateController::States::Running, 0);
+    valueCurrentlyShown = false;
+    holdingReading = false;
+    FinishBackgroundAttempt(0);
+    return;
+  }
+
   if (bpm != 0) {
 #ifdef INFINITIME_POWER_LOG
     Pinetime::Controllers::PowerLogInstance().hrOk = Pinetime::Controllers::PowerLogInstance().hrOk + 1;
 #endif
-    // Maintain constant frequency acquisition in background mode
-    // If the last measurement time is set to the start time, then the next measurement
-    // will start exactly one background period after this one
-    // Avoid this if measurement exceeded the time limit (which happens with background intervals <= limit)
-    if (state == States::BackgroundMeasuring && xTaskGetTickCount() - measurementStartTime < backgroundMeasurementTimeLimit) {
-      lastMeasurementTime = measurementStartTime;
-    } else {
-      lastMeasurementTime = xTaskGetTickCount();
-    }
-    measurementSucceeded = true;
     valueCurrentlyShown = true;
     holdingReading = false;
     lastGoodReadingTime = now;
-    controller.Update(Controllers::HeartRateController::States::Running, bpm);
-#ifdef INFINITIME_SON_BUILD
+    sensorRecoveryUsed = false;
+    controller.Update(Controllers::HeartRateController::States::Running, static_cast<uint8_t>(bpm));
     if (state == States::BackgroundMeasuring) {
-      controller.OnBackgroundMeasurementFinished(static_cast<uint8_t>(bpm));
+      FinishBackgroundAttempt(static_cast<uint8_t>(bpm));
     } else {
+      measurementSucceeded = true;
+      lastMeasurementTime = now;
+#ifdef INFINITIME_SON_BUILD
       controller.OnForegroundReading(static_cast<uint8_t>(bpm));
-    }
 #endif
+    }
     return;
   }
   if (holdingReading && (now - lastGoodReadingTime) >= readingHoldLimit) {
@@ -302,28 +387,17 @@ void HeartRateTask::HandleSensorData() {
     valueCurrentlyShown = false;
     holdingReading = false;
   }
-  // If been measuring for longer than the time limit, set the last measurement time
-  // This allows giving up on background measurement after a while
-  // and also means that background measurement won't begin immediately after
-  // an unsuccessful long foreground measurement
-  if (xTaskGetTickCount() - measurementStartTime > backgroundMeasurementTimeLimit) {
-    // When measuring, propagate failure if no value within the time limit
-    // Prevents stale heart rates from being displayed for >1 background period
-    // Or more than the time limit after switching to screen on (where the last background measurement was successful)
-    // Note: Once a successful measurement is recorded in screen on it is only cleared
-    // by a dropout that cannot be held or by the reading hold limit
+  // A foreground attempt gives up after the time limit, and tells background scheduling
+  // not to start immediately after an unsuccessful long foreground measurement.
+  if (state == States::ForegroundMeasuring && (now - attemptStartTime) > backgroundMeasurementTimeLimit) {
+    // Propagate failure if no value within the time limit, so stale heart rates are not
+    // displayed beyond the limit. Once a successful reading is recorded it is only cleared
+    // by a dropout that cannot be held or by the reading hold limit.
     if (!measurementSucceeded) {
       controller.Update(Controllers::HeartRateController::States::Running, 0);
       valueCurrentlyShown = false;
       holdingReading = false;
     }
-    if (state == States::BackgroundMeasuring) {
-#ifdef INFINITIME_SON_BUILD
-      controller.OnBackgroundMeasurementFinished(0);
-#endif
-      lastMeasurementTime = xTaskGetTickCount() - backgroundMeasurementTimeLimit;
-    } else {
-      lastMeasurementTime = xTaskGetTickCount();
-    }
+    lastMeasurementTime = now;
   }
 }

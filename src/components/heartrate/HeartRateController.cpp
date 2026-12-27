@@ -8,25 +8,26 @@
 using namespace Pinetime::Controllers;
 
 void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate) {
+  const bool changed = this->heartRate != heartRate;
+  this->heartRate = heartRate;
   this->state = newState;
-  if (this->heartRate != heartRate) {
-    this->heartRate = heartRate;
+  if (changed) {
     service->OnNewHeartRateValue(heartRate);
   }
 }
 
-void HeartRateController::Enable() {
-  if (task != nullptr) {
-    state = States::NotEnoughData;
-    task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::Enable);
+bool HeartRateController::Enable() {
+  if (task == nullptr) {
+    return false;
   }
+  return task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::Enable);
 }
 
-void HeartRateController::Disable() {
-  if (task != nullptr) {
-    state = States::Stopped;
-    task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::Disable);
+bool HeartRateController::Disable() {
+  if (task == nullptr) {
+    return false;
   }
+  return task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::Disable);
 }
 
 void HeartRateController::SetHeartRateTask(Pinetime::Applications::HeartRateTask* task) {

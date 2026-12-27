@@ -203,6 +203,7 @@ HeartRate::~HeartRate() {
 void HeartRate::Refresh() {
 
   auto state = heartRateController.State();
+  UpdateStartStopButton(state != Controllers::HeartRateController::States::Stopped);
   switch (state) {
     case Controllers::HeartRateController::States::NoTouch:
     case Controllers::HeartRateController::States::NotEnoughData:
@@ -319,8 +320,10 @@ void HeartRate::OnStartStopEvent(lv_event_t event) {
     }
 #endif
     if (heartRateController.State() == Controllers::HeartRateController::States::Stopped) {
-      heartRateController.Enable();
-      UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
+      if (!heartRateController.Enable()) {
+        return;
+      }
+      UpdateStartStopButton(true);
       wakeLock.Lock();
 #ifndef INFINITIME_SON_BUILD
       lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::highlight);
@@ -328,8 +331,10 @@ void HeartRate::OnStartStopEvent(lv_event_t event) {
       Refresh();
 #endif
     } else {
-      heartRateController.Disable();
-      UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
+      if (!heartRateController.Disable()) {
+        return;
+      }
+      UpdateStartStopButton(false);
       wakeLock.Release();
 #ifndef INFINITIME_SON_BUILD
       lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
@@ -341,6 +346,10 @@ void HeartRate::OnStartStopEvent(lv_event_t event) {
 }
 
 void HeartRate::UpdateStartStopButton(bool isRunning) {
+  if (startStopShown.has_value() && startStopShown.value() == isRunning) {
+    return;
+  }
+  startStopShown = isRunning;
   if (isRunning) {
     lv_label_set_text_static(label_startStop, "Stop");
   } else {
@@ -406,13 +415,16 @@ void HeartRate::StartRun() {
   if (runState.active) {
     return;
   }
+  const bool sensorWasOn = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
+  if (!sensorWasOn && !heartRateController.Enable()) {
+    return;
+  }
   runState.active = true;
   runState.phase = RunPhase::WarmingUp;
-  runState.sensorWasOn = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
+  runState.sensorWasOn = sensorWasOn;
   dwellActive = false;
-  if (!runState.sensorWasOn) {
-    heartRateController.Enable();
-    UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
+  if (!sensorWasOn) {
+    UpdateStartStopButton(true);
   }
   wakeLock.Lock();
   lv_obj_set_hidden(btn_startStop, true);
@@ -431,9 +443,11 @@ void HeartRate::StopRun() {
   lv_obj_set_hidden(btn_startStop, false);
   UpdateWarmUpButton();
   if (!sensorWasOn) {
-    heartRateController.Disable();
-    UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
-    wakeLock.Release();
+    const bool stopped = heartRateController.Disable();
+    UpdateStartStopButton(!stopped);
+    if (stopped) {
+      wakeLock.Release();
+    }
   } else {
     UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
   }

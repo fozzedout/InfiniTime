@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <chrono>
+#include <optional>
 #include "displayapp/screens/Screen.h"
 #include "systemtask/SystemTask.h"
 #include "systemtask/WakeLock.h"
@@ -48,6 +49,7 @@ namespace Pinetime {
 #endif
         Pinetime::System::WakeLock wakeLock;
         void UpdateStartStopButton(bool isRunning);
+        std::optional<bool> startStopShown;
         lv_obj_t* label_hr;
         lv_obj_t* label_bpm;
         lv_obj_t* label_status;

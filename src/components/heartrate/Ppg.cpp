@@ -135,6 +135,10 @@ namespace {
     0.15088159f, 0.1882551f,  0.22872687f, 0.27189467f, 0.31732949f, 0.36457977f, 0.41317591f, 0.46263495f,
     0.51246535f, 0.56217185f, 0.61126047f, 0.65924333f, 0.70564355f, 0.75f,       0.79187184f, 0.83084292f,
     0.86652594f, 0.89856625f, 0.92664544f, 0.95048443f, 0.96984631f, 0.98453864f, 0.99441541f, 0.99937846f};
+
+  float HannAt(int idx) {
+    return hanning[idx < Ppg::dataLength / 2 ? idx : Ppg::dataLength - 1 - idx];
+  }
 }
 
 Ppg::Ppg() {
@@ -146,14 +150,28 @@ int8_t Ppg::Preprocess(uint16_t hrs, uint16_t als) {
   if (dataIndex < dataLength) {
     dataHRS[dataIndex++] = hrs;
   }
-  alsValue = als;
-  if (alsValue > alsThreshold) {
-    return 1;
+  if (!alsBaselineValid) {
+    alsBaseline = als;
+    alsBaselineValid = true;
+    return 0;
   }
+  const uint32_t scaled = static_cast<uint32_t>(alsBaseline) * alsFactor;
+  const uint32_t margin = static_cast<uint32_t>(alsBaseline) + alsMinMargin;
+  const uint32_t threshold = scaled > margin ? scaled : margin;
+  if (als > threshold) {
+    if (alsExcursions < alsExcursionLimit) {
+      alsExcursions++;
+    }
+    return alsExcursions >= alsExcursionLimit ? 1 : 0;
+  }
+  alsExcursions = 0;
+  alsBaseline = static_cast<uint16_t>(static_cast<int>(alsBaseline) +
+                                      (static_cast<int>(als) - static_cast<int>(alsBaseline)) / static_cast<int>(alsBaselineDivisor));
   return 0;
 }
 
 int Ppg::HeartRate() {
+  freshPeak = false;
   if (dataIndex < dataLength) {
     if (!enoughData) {
       return -2;
@@ -162,8 +180,9 @@ int Ppg::HeartRate() {
   }
   enoughData = true;
   int hr = 0;
-  hr = ProcessHeartRate(resetSpectralAvg);
+  const bool reset = resetSpectralAvg;
   resetSpectralAvg = false;
+  hr = ProcessHeartRate(reset);
   // Make room for overlapWindow number of new samples
   for (int idx = 0; idx < dataLength - overlapWindow; idx++) {
     dataHRS[idx] = dataHRS[idx + overlapWindow];
@@ -176,14 +195,22 @@ void Ppg::Reset(bool resetDaqBuffer) {
   if (resetDaqBuffer) {
     dataIndex = 0;
     enoughData = false;
+    alsBaselineValid = false;
+    alsExcursions = 0;
   }
   avgIndex = 0;
   dataAverage.fill(0.0f);
   lastPeakLocation = 0.0f;
-  alsThreshold = UINT16_MAX;
-  alsValue = 0;
   resetSpectralAvg = true;
+  freshPeak = false;
   spectrum.fill(0.0f);
+}
+
+void Ppg::BridgeMissedSample(uint16_t nextHrs) {
+  if (dataIndex > 0 && dataIndex < dataLength - 1) {
+    const uint16_t last = dataHRS[dataIndex - 1];
+    dataHRS[dataIndex++] = static_cast<uint16_t>((static_cast<uint32_t>(last) + nextHrs) / 2);
+  }
 }
 
 // Pass init == true to reset spectral averaging.
@@ -192,23 +219,23 @@ int Ppg::ProcessHeartRate(bool init) {
   std::copy(dataHRS.begin(), dataHRS.end(), vReal.begin());
   Detrend(vReal);
   Filter30to240(vReal);
+  float dcNumerator = 0.0f;
+  float dcDenominator = 0.0f;
+  for (int idx = 0; idx < dataLength; idx++) {
+    const float weight = HannAt(idx);
+    dcNumerator += weight * vReal[idx];
+    dcDenominator += weight;
+  }
+  const float dc = dcNumerator / dcDenominator;
   vImag.fill(0.0f);
   // Apply Hanning Window
-  int hannIdx = 0;
   for (int idx = 0; idx < dataLength; idx++) {
-    if (idx >= dataLength >> 1) {
-      hannIdx--;
-    }
-    vReal[idx] *= hanning[hannIdx];
-    if (idx < dataLength >> 1) {
-      hannIdx++;
-    }
+    vReal[idx] = (vReal[idx] - dc) * HannAt(idx);
   }
   // Compute in place power spectrum
   ArduinoFFT<float> FFT = ArduinoFFT<float>(vReal.data(), vImag.data(), dataLength, sampleFreq);
   FFT.compute(FFTDirection::Forward);
   FFT.complexToMagnitude();
-  FFT.~ArduinoFFT();
   SpectrumAverage(vReal.data(), spectrum.data(), spectrum.size(), init);
   peakLocation = 0.0f;
   float threshold = peakDetectionThreshold;
@@ -216,7 +243,7 @@ int Ppg::ProcessHeartRate(bool init) {
   int specLen = spectrum.size();
   float max = SpectrumMax(spectrum, hrROIbegin, hrROIend);
   float signalToNoiseRatio = SignalToNoise(spectrum, hrROIbegin, hrROIend, max);
-  if (signalToNoiseRatio > signalToNoiseThreshold && spectrum.at(0) < dcThreshold) {
+  if (signalToNoiseRatio > signalToNoiseThreshold) {
     threshold *= max;
     // Reuse VImag for interpolation x values passed to PeakSearch
     for (int idx = 0; idx < dataLength; idx++) {
@@ -243,9 +270,8 @@ int Ppg::ProcessHeartRate(bool init) {
   if (peakLocation == 0.0f) {
     resetSpectralAvg = true;
   }
-  // Set the ambient light threshold and return HR in BPM
-  alsThreshold = static_cast<uint16_t>(alsValue * alsFactor);
   // Get current average HR. If HR reduced to zero, return -1 (reset) else HR
+  freshPeak = peakLocation > 0.0f;
   peakLocation = HeartRateAverage(peakLocation);
   int rtn = -1;
   if (peakLocation == 0.0f && lastPeakLocation > 0.0f) {

@@ -26,7 +26,7 @@ namespace Pinetime {
                              Controllers::Settings& settings);
       void Start();
       void Work();
-      void PushMessage(Messages msg);
+      bool PushMessage(Messages msg);
 
     private:
       enum class States : uint8_t { Disabled, Waiting, BackgroundMeasuring, ForegroundMeasuring };
@@ -34,10 +34,14 @@ namespace Pinetime {
       void HandleSensorData();
       void StartMeasurement();
       void StopMeasurement();
+      void BeginAttempt();
+      void FinishBackgroundAttempt(uint8_t bpm);
+      void RecoverSensor();
 
       [[nodiscard]] bool BackgroundMeasurementNeeded() const;
       [[nodiscard]] std::optional<TickType_t> BackgroundMeasurementInterval() const;
       TickType_t CurrentTaskDelay();
+      static TickType_t SampleOffset(uint32_t periods);
 
       TaskHandle_t taskHandle;
       QueueHandle_t messageQueue;
@@ -51,8 +55,12 @@ namespace Pinetime {
       Controllers::Ppg ppg;
       TickType_t lastMeasurementTime;
       TickType_t measurementStartTime;
+      TickType_t attemptStartTime = 0;
       TickType_t lastGoodReadingTime = 0;
       bool holdingReading = false;
+      bool sensorRecoveryUsed = false;
+      uint8_t consecutiveReadFailures = 0;
+      uint16_t missedSamples = 0;
     };
 
   }

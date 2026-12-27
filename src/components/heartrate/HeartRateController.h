@@ -20,8 +20,8 @@ namespace Pinetime {
       enum class States : uint8_t { Stopped, NotEnoughData, NoTouch, Running };
 
       HeartRateController() = default;
-      void Enable();
-      void Disable();
+      bool Enable();
+      bool Disable();
       void Update(States newState, uint8_t heartRate);
 
       void SetHeartRateTask(Applications::HeartRateTask* task);
