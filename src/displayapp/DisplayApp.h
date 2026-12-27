@@ -45,6 +45,9 @@ namespace Pinetime {
 
   namespace System {
     class SystemTask;
+#ifdef INFINITIME_SON_BUILD
+    class WakeLock;
+#endif
   };
 
   namespace Applications {
@@ -72,6 +75,9 @@ namespace Pinetime {
                  Pinetime::Drivers::SpiNorFlash& spiNorFlash);
       void Start(System::BootErrors error);
       void PushMessage(Display::Messages msg);
+#ifdef INFINITIME_SON_BUILD
+      ~DisplayApp();
+#endif
 
       void StartApp(Apps app, DisplayApp::FullRefreshDirections direction);
 
@@ -156,8 +162,13 @@ namespace Pinetime {
       TickType_t heartRateLandedTick = 0;
       bool heartRateWasWaiting = false;
       bool heartRateLanded = false;
+      std::unique_ptr<System::WakeLock> heartRateLock;
+      bool heartRateHeld = false;
+      bool heartRateHoldEnded = false;
+      TickType_t heartRateHoldEndedTick = 0;
       void RestartHeartRateHold();
       bool HoldScreenForHeartRate();
+      void UpdateHeartRateLock();
 #endif
 
       TickType_t CalculateSleepTime();

@@ -27,8 +27,9 @@ namespace Pinetime {
 #ifdef INFINITIME_SON_BUILD
         HeartRate(Controllers::HeartRateController& HeartRateController,
                   Controllers::Settings& settingsController,
-                  Controllers::MotorController& motorController,
-                  System::SystemTask& systemTask);
+                  Controllers::MotorController& motorController);
+        static bool WantsScreenOn();
+        void OnWake() override;
         void OnWarmUpEvent(lv_event_t event);
         void OnTargetEvent(lv_event_t event);
         bool OnTouchEvent(TouchEvents event) override;
@@ -46,8 +47,9 @@ namespace Pinetime {
 #ifdef INFINITIME_SON_BUILD
         Controllers::Settings& settingsController;
         Controllers::MotorController& motorController;
-#endif
+#else
         Pinetime::System::WakeLock wakeLock;
+#endif
         void UpdateStartStopButton(bool isRunning);
         std::optional<bool> startStopShown;
         lv_obj_t* label_hr;
@@ -63,6 +65,7 @@ namespace Pinetime {
         void AdjustTarget(int delta);
         void StartRun();
         void StopRun();
+        void ResumeRun(TickType_t now);
         void StartReachedBurst(TickType_t now);
         void CancelReachedBurst();
         lv_obj_t* label_target = nullptr;
@@ -75,6 +78,7 @@ namespace Pinetime {
         bool dwellActive = false;
         TickType_t dwellStart = 0;
         uint32_t dwellReadings = 0;
+        uint32_t burstReadings = 0;
         uint8_t pulseCount = 0;
         TickType_t nextPulseTime = 0;
         TickType_t nextBurstTime = 0;
@@ -97,8 +101,7 @@ namespace Pinetime {
 #ifdef INFINITIME_SON_BUILD
         return new Screens::HeartRate(controllers.heartRateController,
                                       controllers.settingsController,
-                                      controllers.motorController,
-                                      *controllers.systemTask);
+                                      controllers.motorController);
 #else
         return new Screens::HeartRate(controllers.heartRateController, *controllers.systemTask);
 #endif

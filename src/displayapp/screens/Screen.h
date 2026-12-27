@@ -48,6 +48,9 @@ namespace Pinetime {
         virtual HeartRateView GetHeartRateView() const {
           return HeartRateView::None;
         }
+        // Called when the display wakes with this screen still loaded.
+        virtual void OnWake() {
+        }
 #endif
 
       protected:

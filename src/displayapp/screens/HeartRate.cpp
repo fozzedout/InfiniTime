@@ -57,6 +57,16 @@ namespace {
   };
   // File-scope so a notification/alarm destroying the screen does not cancel an active run.
   RunState runState;
+  // The minute the screen stays on in normal use and after the target is reached.
+  constexpr TickType_t kScreenHold = pdMS_TO_TICKS(60 * 1000);
+  bool screenOpen;
+  bool holdActive;
+  TickType_t holdStart;
+
+  void RestartScreenHold() {
+    holdActive = true;
+    holdStart = xTaskGetTickCount();
+  }
 
   enum : uint8_t { kColourLightGray, kColourHighlight, kColourOrange, kColourGray, kColourWhite };
 
@@ -83,12 +93,10 @@ namespace {
 #ifdef INFINITIME_SON_BUILD
 HeartRate::HeartRate(Controllers::HeartRateController& heartRateController,
                      Controllers::Settings& settingsController,
-                     Controllers::MotorController& motorController,
-                     System::SystemTask& systemTask)
+                     Controllers::MotorController& motorController)
   : heartRateController {heartRateController},
     settingsController {settingsController},
-    motorController {motorController},
-    wakeLock(systemTask) {
+    motorController {motorController} {
 #else
 HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, System::SystemTask& systemTask)
   : heartRateController {heartRateController}, wakeLock(systemTask) {
@@ -99,13 +107,7 @@ HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, Syst
   if (runState.active && (now - runState.closedAt) < kResumeWindow &&
       heartRateController.State() != Controllers::HeartRateController::States::Stopped) {
     // Resume after a screen teardown; start the dwell timer fresh, keeping the phase.
-    dwellActive = false;
-    dwellStart = 0;
-    if (runState.phase == RunPhase::Reached) {
-      repeatArmed = true;
-      nextPulseTime = now;
-      nextBurstTime = now + kReachedRepeat;
-    }
+    ResumeRun(now);
   } else {
     runState = RunState {};
   }
@@ -172,9 +174,16 @@ HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, Syst
 
   label_startStop = lv_label_create(btn_startStop, nullptr);
   UpdateStartStopButton(isHrRunning);
+#ifdef INFINITIME_SON_BUILD
+  screenOpen = true;
+  if (isHrRunning) {
+    RestartScreenHold();
+  }
+#else
   if (isHrRunning) {
     wakeLock.Lock();
   }
+#endif
 
 #ifdef INFINITIME_SON_BUILD
   btn_warmUp = lv_btn_create(lv_scr_act(), nullptr);
@@ -205,6 +214,8 @@ HeartRate::~HeartRate() {
   if (runState.active) {
     runState.closedAt = xTaskGetTickCount();
   }
+  screenOpen = false;
+  holdActive = false;
   CancelReachedBurst();
 #endif
   lv_obj_clean(lv_scr_act());
@@ -212,6 +223,7 @@ HeartRate::~HeartRate() {
 
 #ifdef INFINITIME_SON_BUILD
 void HeartRate::StartReachedBurst(TickType_t now) {
+  burstReadings = heartRateController.ForegroundReadings();
   motorController.RunForDuration(kReachedPulseMs);
   pulseCount = kReachedPulseCount - 1;
   nextPulseTime = now + kReachedPulsePeriod;
@@ -223,6 +235,41 @@ void HeartRate::CancelReachedBurst() {
   pulseCount = 0;
   nextBurstTime = 0;
   repeatArmed = false;
+}
+
+void HeartRate::ResumeRun(TickType_t now) {
+  dwellActive = false;
+  dwellStart = 0;
+  pulseCount = 0;
+  if (runState.phase == RunPhase::Reached) {
+    burstReadings = heartRateController.ForegroundReadings();
+    repeatArmed = true;
+    nextPulseTime = now;
+    nextBurstTime = now + kReachedRepeat;
+  }
+}
+
+bool HeartRate::WantsScreenOn() {
+  const TickType_t now = xTaskGetTickCount();
+  if (runState.active && runState.phase == RunPhase::WarmingUp) {
+    if (screenOpen || (now - runState.closedAt) < kResumeWindow) {
+      return true;
+    }
+    runState = RunState {};
+  }
+  if (holdActive && (now - holdStart) >= kScreenHold) {
+    holdActive = false;
+  }
+  return holdActive;
+}
+
+void HeartRate::OnWake() {
+  if (runState.active) {
+    ResumeRun(xTaskGetTickCount());
+  }
+  if (heartRateController.State() != Controllers::HeartRateController::States::Stopped) {
+    RestartScreenHold();
+  }
 }
 #endif
 
@@ -271,6 +318,7 @@ void HeartRate::Refresh() {
           runState.phase = RunPhase::Reached;
           dwellActive = false;
           StartReachedBurst(now);
+          RestartScreenHold();
         }
       } else {
         dwellActive = false;
@@ -293,7 +341,9 @@ void HeartRate::Refresh() {
       } else {
         dwellActive = false;
       }
+      // No repeat without a new reading: the always-on display refreshes with the last one.
       if (valid && bpm >= target && repeatArmed && pulseCount == 0 &&
+          heartRateController.ForegroundReadings() != burstReadings &&
           static_cast<int32_t>(now - nextBurstTime) >= 0 &&
           static_cast<int32_t>(now - nextPulseTime) >= 0) {
         StartReachedBurst(now);
@@ -354,7 +404,11 @@ void HeartRate::OnStartStopEvent(lv_event_t event) {
         return;
       }
       UpdateStartStopButton(true);
+#ifdef INFINITIME_SON_BUILD
+      RestartScreenHold();
+#else
       wakeLock.Lock();
+#endif
 #ifndef INFINITIME_SON_BUILD
       lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::highlight);
 #else
@@ -365,7 +419,11 @@ void HeartRate::OnStartStopEvent(lv_event_t event) {
         return;
       }
       UpdateStartStopButton(false);
+#ifdef INFINITIME_SON_BUILD
+      holdActive = false;
+#else
       wakeLock.Release();
+#endif
 #ifndef INFINITIME_SON_BUILD
       lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
 #else
@@ -456,7 +514,6 @@ void HeartRate::StartRun() {
   if (!sensorWasOn) {
     UpdateStartStopButton(true);
   }
-  wakeLock.Lock();
   lv_obj_set_hidden(btn_startStop, true);
   UpdateWarmUpButton();
   Refresh();
@@ -470,14 +527,12 @@ void HeartRate::StopRun() {
   runState = RunState {};
   dwellActive = false;
   CancelReachedBurst();
+  RestartScreenHold();
   lv_obj_set_hidden(btn_startStop, false);
   UpdateWarmUpButton();
   if (!sensorWasOn) {
     const bool stopped = heartRateController.Disable();
     UpdateStartStopButton(!stopped);
-    if (stopped) {
-      wakeLock.Release();
-    }
   } else {
     UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
   }

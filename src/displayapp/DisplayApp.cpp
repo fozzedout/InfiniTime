@@ -1,6 +1,9 @@
 #include "displayapp/DisplayApp.h"
 #include <libraries/log/nrf_log.h>
 #include "displayapp/screens/HeartRate.h"
+#ifdef INFINITIME_SON_BUILD
+#include "systemtask/WakeLock.h"
+#endif
 #ifndef INFINITIME_SON_BUILD
 #include "displayapp/screens/Motion.h"
 #endif
@@ -83,6 +86,8 @@ namespace {
   constexpr TickType_t heartRateReadTime = pdMS_TO_TICKS(30 * 1000);
   // Total, from the wake or the start of the measurement.
   constexpr TickType_t heartRateHoldLimit = pdMS_TO_TICKS(60 * 1000);
+  // Keep the usual dim phase after the heart rate wake lock releases.
+  constexpr TickType_t heartRateDimDelay = pdMS_TO_TICKS(2000);
 #endif
 }
 
@@ -143,6 +148,10 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
                  nullptr} {
 }
 
+#ifdef INFINITIME_SON_BUILD
+DisplayApp::~DisplayApp() = default;
+#endif
+
 void DisplayApp::Start(System::BootErrors error) {
   msgQueue = xQueueCreate(queueSize, itemSize);
 
@@ -185,6 +194,26 @@ void DisplayApp::RestartHeartRateHold() {
   heartRateHoldStart = xTaskGetTickCount();
   heartRateWasWaiting = false;
   heartRateLanded = false;
+}
+
+void DisplayApp::UpdateHeartRateLock() {
+  if (!heartRateLock) {
+    return;
+  }
+  const TickType_t now = xTaskGetTickCount();
+  if (heartRateHoldEnded && static_cast<int32_t>(now - heartRateHoldEndedTick) >= static_cast<int32_t>(heartRateDimDelay)) {
+    heartRateHoldEnded = false;
+  }
+  if (Screens::HeartRate::WantsScreenOn()) {
+    heartRateLock->Lock();
+    heartRateHeld = true;
+    heartRateHoldEnded = false;
+  } else if (heartRateHeld) {
+    heartRateLock->Release();
+    heartRateHeld = false;
+    heartRateHoldEnded = true;
+    heartRateHoldEndedTick = now;
+  }
 }
 
 bool DisplayApp::HoldScreenForHeartRate() {
@@ -311,6 +340,7 @@ void DisplayApp::Refresh() {
       queueTimeout = lv_task_handler();
 
 #ifdef INFINITIME_SON_BUILD
+      UpdateHeartRateLock();
       // Evaluated every pass so the waiting -> landed transition is not short-circuited away.
       const bool holdForHeartRate = HoldScreenForHeartRate();
 #else
@@ -322,7 +352,11 @@ void DisplayApp::Refresh() {
           isDimmed = true;
           brightnessController.Set(Controllers::BrightnessController::Levels::Low);
         }
+#ifdef INFINITIME_SON_BUILD
+        if (!heartRateHoldEnded && IsPastSleepTime() && uxQueueMessagesWaiting(msgQueue) == 0) {
+#else
         if (IsPastSleepTime() && uxQueueMessagesWaiting(msgQueue) == 0) {
+#endif
           PushMessageToSystemTask(System::Messages::GoToSleep);
           // Can't set state to Idle here, something may send
           // DisableSleeping before this GoToSleep arrives
@@ -418,6 +452,7 @@ void DisplayApp::Refresh() {
         state = States::Running;
 #ifdef INFINITIME_SON_BUILD
         RestartHeartRateHold();
+        currentScreen->OnWake();
 #endif
         break;
       case Messages::UpdateBleConnection:
@@ -778,6 +813,9 @@ void DisplayApp::PushMessageToSystemTask(Pinetime::System::Messages message) {
 void DisplayApp::Register(Pinetime::System::SystemTask* systemTask) {
   this->systemTask = systemTask;
   this->controllers.systemTask = systemTask;
+#ifdef INFINITIME_SON_BUILD
+  heartRateLock = std::make_unique<System::WakeLock>(*systemTask);
+#endif
 }
 
 void DisplayApp::Register(Pinetime::Controllers::SimpleWeatherService* weatherService) {
